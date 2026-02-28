@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hunting Simulator</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a0f;
+      color: #e8e0d0;
+      font-family: 'Georgia', serif;
+      overflow: hidden;
+    }
+    #canvas-container canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+    }
+
+    /* ── Menu ── */
+    #menu {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(160deg, #0d1a0d 0%, #1a2a1a 50%, #0a1520 100%);
+      z-index: 100;
+    }
+    #menu h1 {
+      font-size: 3.5rem;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #c8a96e;
+      text-shadow: 0 2px 20px rgba(200,169,110,0.4);
+      margin-bottom: 0.3em;
+    }
+    #menu .subtitle {
+      font-size: 1rem;
+      color: #8a9a7a;
+      letter-spacing: 0.2em;
+      margin-bottom: 3rem;
+    }
+
+    .map-row {
+      display: flex;
+      gap: 2rem;
+      margin-bottom: 2.5rem;
+    }
+    .map-card {
+      width: 220px;
+      padding: 1.5rem 1.2rem;
+      border: 1px solid #3a4a3a;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: all 0.25s;
+      background: rgba(255,255,255,0.04);
+      text-align: center;
+    }
+    .map-card:hover, .map-card.selected {
+      border-color: #c8a96e;
+      background: rgba(200,169,110,0.08);
+      transform: translateY(-3px);
+      box-shadow: 0 8px 30px rgba(0,0,0,0.4);
+    }
+    .map-card h2 { font-size: 1.1rem; color: #c8a96e; margin-bottom: 0.5rem; }
+    .map-card p  { font-size: 0.78rem; color: #8a9a7a; line-height: 1.5; }
+    .map-icon { font-size: 2.5rem; margin-bottom: 0.6rem; }
+
+    .weapon-row {
+      display: flex;
+      gap: 1rem;
+      margin-bottom: 2.5rem;
+    }
+    .weapon-btn {
+      padding: 0.5rem 1.2rem;
+      border: 1px solid #3a4a3a;
+      border-radius: 4px;
+      background: transparent;
+      color: #c8a96e;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.85rem;
+      letter-spacing: 0.05em;
+      transition: all 0.2s;
+    }
+    .weapon-btn:hover, .weapon-btn.selected {
+      border-color: #c8a96e;
+      background: rgba(200,169,110,0.12);
+    }
+
+    #start-btn {
+      padding: 0.9rem 3.5rem;
+      font-size: 1.1rem;
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      background: #c8a96e;
+      color: #0a0a0f;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.2s;
+    }
+    #start-btn:hover {
+      background: #e0c080;
+      box-shadow: 0 4px 20px rgba(200,169,110,0.4);
+    }
+
+    .controls-hint {
+      margin-top: 2rem;
+      font-size: 0.72rem;
+      color: #4a5a4a;
+      letter-spacing: 0.08em;
+      text-align: center;
+      line-height: 1.8;
+    }
+
+    /* ── Pause overlay ── */
+    #pause-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.7);
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 90;
+    }
+    #pause-overlay h2 {
+      font-size: 2rem;
+      color: #c8a96e;
+      letter-spacing: 0.1em;
+      margin-bottom: 1.5rem;
+    }
+    .pause-btn {
+      margin: 0.4rem;
+      padding: 0.6rem 2rem;
+      background: transparent;
+      border: 1px solid #c8a96e;
+      color: #c8a96e;
+      font-family: inherit;
+      font-size: 0.9rem;
+      cursor: pointer;
+      letter-spacing: 0.08em;
+      border-radius: 4px;
+      transition: all 0.2s;
+    }
+    .pause-btn:hover {
+      background: rgba(200,169,110,0.15);
+    }
+
+    /* ── HUD ── */
+    #hud {
+      display: none;
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 50;
+    }
+    #hud.visible { display: block; }
+  </style>
+</head>
+<body>
+  <!-- Main Menu -->
+  <div id="menu">
+    <h1>Hunting Simulator</h1>
+    <p class="subtitle">A Wilderness Experience</p>
+
+    <div class="map-row">
+      <div class="map-card selected" data-map="mountain">
+        <div class="map-icon">⛰️</div>
+        <h2>Open Mountain</h2>
+        <p>Rugged peaks, sparse trees, rocky ridges. Deer, elk, bear roam wide alpine meadows.</p>
+      </div>
+      <div class="map-card" data-map="boreal">
+        <div class="map-icon">🌲</div>
+        <h2>Mixed Boreal</h2>
+        <p>Dense forest, gentle hills, winding streams. Abundant deer and rabbit in thick cover.</p>
+      </div>
+    </div>
+
+    <div class="weapon-row">
+      <button class="weapon-btn selected" data-weapon="rifle">Rifle</button>
+      <button class="weapon-btn" data-weapon="shotgun">Shotgun</button>
+      <button class="weapon-btn" data-weapon="bow">Bow</button>
+    </div>
+
+    <button id="start-btn">Hunt</button>
+
+    <div class="controls-hint">
+      WASD Move &nbsp;|&nbsp; Shift Sprint &nbsp;|&nbsp; Ctrl Crouch &nbsp;|&nbsp; LMB Fire &nbsp;|&nbsp; RMB Aim<br>
+      R Reload &nbsp;|&nbsp; 1/2/3 Weapon &nbsp;|&nbsp; F Focus Mode &nbsp;|&nbsp; Esc Pause &nbsp;|&nbsp; M Map Select
+    </div>
+  </div>
+
+  <!-- Pause Overlay -->
+  <div id="pause-overlay">
+    <h2>Paused</h2>
+    <button class="pause-btn" id="resume-btn">Resume</button>
+    <button class="pause-btn" id="map-select-btn">Map Select</button>
+  </div>
+
+  <!-- HUD (injected by HUD.js) -->
+  <div id="hud"></div>
+
+  <!-- Three.js canvas target -->
+  <div id="canvas-container"></div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

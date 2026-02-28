@@ -1,0 +1,18 @@
+export const MixedBoreal = {
+  name: 'Mixed Boreal',
+  seed: 67890,
+  heightScale: 30,
+  noiseFreq: 2.5,
+  ridgeEffect: false,
+  octaves: 5,
+  treeCount: 700,
+  treeTypes: ['conifer', 'deciduous'],
+  rockCount: 100,
+  waterLevel: 4,
+  animalSpawns: { deer: 8, elk: 3, bear: 3, rabbit: 10 },
+  fogColor: 0x8aad7a,
+  fogDensity: 0.006,
+  ambientLight: 0x223322,
+  sunColor: 0xfff5d0,
+  sunIntensity: 0.9,
+};

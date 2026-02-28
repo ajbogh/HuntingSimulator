@@ -1,0 +1,18 @@
+export const OpenMountain = {
+  name: 'Open Mountain',
+  seed: 12345,
+  heightScale: 80,
+  noiseFreq: 3.5,
+  ridgeEffect: true,
+  octaves: 7,
+  treeCount: 250,
+  treeTypes: ['conifer'],
+  rockCount: 400,
+  waterLevel: 8,
+  animalSpawns: { deer: 4, elk: 6, bear: 2, rabbit: 3 },
+  fogColor: 0xaac8e0,
+  fogDensity: 0.004,
+  ambientLight: 0x334455,
+  sunColor: 0xfff8e0,
+  sunIntensity: 1.2,
+};
