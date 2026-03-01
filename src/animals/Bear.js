@@ -7,8 +7,9 @@ const STATS = {
 };
 
 export class Bear extends Animal {
-  constructor(...args) {
-    super(...args, 'Bear', STATS);
+  constructor(scene, terrain, trail, water, plants, audio, mapConfig) {
+    super(scene, terrain, trail, water, plants, audio, 'Bear', STATS);
+    this.mapConfig = mapConfig;
     this.boundingSphere.radius = 1.4;
     this._buildMesh();
   }

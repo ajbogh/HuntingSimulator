@@ -22,10 +22,11 @@ const V_MAX =  Math.PI / 2 - MIN_POLAR; //  ≈ +81°
 const V_MIN =  Math.PI / 2 - MAX_POLAR; //  ≈ −81°
 
 export class Player {
-  constructor(camera, domElement, terrain, treeSystem, audioManager) {
+  constructor(camera, domElement, terrain, treeSystem, waterSystem, audioManager) {
     this.camera      = camera;
     this.terrain     = terrain;
     this.treeSystem  = treeSystem;
+    this.waterSystem = waterSystem;
     this.audio       = audioManager;
 
     // State
@@ -69,8 +70,23 @@ export class Player {
   }
 
   _bindKeys() {
-    window.addEventListener('keydown', e => { this._keys[e.code] = true;  });
-    window.addEventListener('keyup',   e => { this._keys[e.code] = false; });
+    window.addEventListener('keydown', e => { 
+      this._keys[e.code] = true;
+      
+      // Handle toggle for crouch
+      if (e.code === 'ControlLeft' || e.code === 'ControlRight') {
+        e.preventDefault(); // Block browser shortcuts like Ctrl+W if possible
+        this.isCrouching = !this.isCrouching;
+      }
+      
+      // Block common browser shortcuts that might interfere
+      if (e.ctrlKey && (e.code === 'KeyW' || e.code === 'KeyR' || e.code === 'KeyS' || e.code === 'KeyD')) {
+        e.preventDefault();
+      }
+    });
+    window.addEventListener('keyup', e => { 
+      this._keys[e.code] = false; 
+    });
   }
 
   _bindPointerLock(el) {
@@ -88,7 +104,7 @@ export class Player {
 
     const keys = this._keys;
     this.isSprinting = keys['ShiftLeft']   || keys['ShiftRight'];
-    this.isCrouching = keys['ControlLeft'] || keys['ControlRight'];
+    // isCrouching is now a toggle handled in _bindKeys
     this.isFocused   = keys['KeyF'];
 
     // ── Smooth mouse look ──────────────────────────────────────────
@@ -139,7 +155,12 @@ export class Player {
     this.position.z = clamp(this.position.z, -half, half);
     this.treeSystem.resolveCollision(this.position);
     const eyeH = this.isCrouching ? CROUCH_HEIGHT : EYE_HEIGHT;
-    this.position.y = this.terrain.getHeightAt(this.position.x, this.position.z) + eyeH;
+    const terrainH = this.terrain.getHeightAt(this.position.x, this.position.z);
+    const waterH = this.waterSystem ? this.waterSystem.waterLevel : -999;
+    
+    // Walk on top of water if terrain is below it
+    const groundH = Math.max(terrainH, waterH);
+    this.position.y = groundH + eyeH;
 
     // ── Noise level ────────────────────────────────────────────────
     this.noiseLevel = !isMoving      ? 0

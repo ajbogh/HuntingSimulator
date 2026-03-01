@@ -3,13 +3,16 @@ import { randRange, dist2D, clamp } from '../utils/MathUtils.js';
 
 // State enum
 export const STATE = {
-  ROAMING:  'ROAMING',
-  EATING:   'EATING',
-  DRINKING: 'DRINKING',
-  BEDDED:   'BEDDED',
-  ALERT:    'ALERT',
-  FLEEING:  'FLEEING',
-  DEAD:     'DEAD',
+  ROAMING:      'ROAMING',
+  EATING:       'EATING',
+  DRINKING:     'DRINKING',
+  BEDDED:       'BEDDED',
+  ALERT:        'ALERT',
+  FLEEING:      'FLEEING',
+  DEAD:         'DEAD',
+  RUT_FIGHTING: 'RUT_FIGHTING',
+  RUT_CHASING:  'RUT_CHASING',
+  RUT_WATCHING: 'RUT_WATCHING',
 };
 
 const AI_TICK = 0.25; // seconds between AI decisions
@@ -39,7 +42,9 @@ export class Animal {
     this._stateTimer = 0;
     this._hunger     = 0.3 + Math.random() * 0.4;
     this._thirst     = 0.2 + Math.random() * 0.4;
+    this.energy      = 80 + Math.random() * 20; // 0..100
     this._target     = null; // THREE.Vector3 move target
+    this._targetAnimal = null; // For RUT states
     this._alertTimer = 0;
     this._fleeTimer  = 0;
     this._waypointPath = [];
@@ -83,18 +88,23 @@ export class Animal {
   }
 
   /** Called every frame. */
-  update(dt, playerPos, playerNoiseLevel, windDir, dayTime) {
+  update(dt, playerPos, playerNoiseLevel, windDir, dayTime, allAnimals) {
     if (this.isDead) return;
 
     // Needs
     this._hunger  = clamp(this._hunger  + dt * 0.002, 0, 1);
     this._thirst  = clamp(this._thirst  + dt * 0.003, 0, 1);
+    
+    // Energy recovery: 1 point per second
+    if (this.state !== STATE.RUT_FIGHTING && this.state !== STATE.RUT_CHASING && this.state !== STATE.FLEEING) {
+      this.energy = clamp(this.energy + dt * 1.0, 0, 100);
+    }
 
     // AI tick
     this._aiTimer -= dt;
     if (this._aiTimer <= 0) {
       this._aiTimer = AI_TICK + (Math.random() - 0.5) * 0.05;
-      this._decidState(playerPos, playerNoiseLevel, windDir, dayTime);
+      this._decidState(playerPos, playerNoiseLevel, windDir, dayTime, allAnimals);
     }
 
     this._executeState(dt, playerPos);
@@ -142,11 +152,11 @@ export class Animal {
   }
 
   // ── State machine ─────────────────────────────────────────────────
-  _decidState(playerPos, noiseLevel, windDir, dayTime) {
+  _decidState(playerPos, noiseLevel, windDir, dayTime, allAnimals) {
     if (this.state === STATE.DEAD) return;
 
     // Detect player
-    if (this.state !== STATE.FLEEING) {
+    if (this.state !== STATE.FLEEING && this.state !== STATE.RUT_FIGHTING && this.state !== STATE.RUT_CHASING) {
       if (this._detectsPlayer(playerPos, noiseLevel, windDir)) {
         const dist = dist2D(this.position, playerPos);
         if (this.state !== STATE.ALERT && this.state !== STATE.FLEEING) {
@@ -214,18 +224,46 @@ export class Animal {
         if (dayTime < 0.2 || dayTime > 0.9) this.state = STATE.ROAMING;
         if (this._hunger > 0.8 || this._thirst > 0.85) this.state = STATE.ROAMING;
         break;
+      
+      case STATE.RUT_FIGHTING:
+      case STATE.RUT_CHASING:
+        if (this._targetAnimal && this._targetAnimal.isDead) {
+          this.state = STATE.ROAMING;
+          this._targetAnimal = null;
+        }
+        break;
     }
   }
 
   _executeState(dt, playerPos) {
     switch (this.state) {
-      case STATE.ROAMING:   this._moveAlongTrail(dt); break;
-      case STATE.EATING:    this._moveToTarget(dt, this._target, 1.5); break;
-      case STATE.DRINKING:  this._moveToTarget(dt, this._target, 2.0); break;
-      case STATE.ALERT:     this._facePlayer(playerPos); break;
-      case STATE.FLEEING:   this._moveToTarget(dt, this._target, 0, this.speed * 1.5); break;
-      case STATE.BEDDED:    break;
-      case STATE.DEAD:      break;
+      case STATE.ROAMING:     this._moveAlongTrail(dt); break;
+      case STATE.EATING:      this._moveToTarget(dt, this._target, 1.5); break;
+      case STATE.DRINKING:    this._moveToTarget(dt, this._target, 2.0); break;
+      case STATE.ALERT:       this._facePlayer(playerPos); break;
+      case STATE.FLEEING:     this._moveToTarget(dt, this._target, 0, this.speed * 1.5); break;
+      case STATE.BEDDED:      break;
+      case STATE.DEAD:        break;
+      case STATE.RUT_CHASING: 
+        if (this._targetAnimal && !this._targetAnimal.isDead) {
+          this._moveToTarget(dt, this._targetAnimal.position, 1.5, this.speed * 1.4);
+        } else {
+          this.state = STATE.ROAMING;
+        }
+        break;
+      case STATE.RUT_FIGHTING:
+        if (this._targetAnimal && !this._targetAnimal.isDead) {
+          const reached = this._moveToTarget(dt, this._targetAnimal.position, 2.0, this.speed * 0.8);
+          if (reached) {
+            // "Fighting" animation - just oscillate slightly or headbutt
+            if (this.mesh) {
+              this.mesh.rotation.x = Math.sin(Date.now() * 0.01) * 0.2;
+            }
+          }
+        } else {
+          this.state = STATE.ROAMING;
+        }
+        break;
     }
   }
 
@@ -250,10 +288,6 @@ export class Animal {
     if (arrived) this._waypointIdx++;
   }
 
-  /**
-   * Move toward target.
-   * @returns {boolean} true if arrived within `arriveRadius`.
-   */
   _moveToTarget(dt, target, arriveRadius = 2, spd = null) {
     if (!target) return false;
     spd = spd ?? this.speed;
@@ -264,12 +298,40 @@ export class Animal {
 
     const nx = dx / dist;
     const nz = dz / dist;
-    this.position.x += nx * spd * dt;
-    this.position.z += nz * spd * dt;
+    const nextX = this.position.x + nx * spd * dt;
+    const nextZ = this.position.z + nz * spd * dt;
+
+    // Check water restriction
+    const isWater = this.waterSystem.isUnderwater(nextX, nextZ);
+    if (isWater && this.species !== 'Moose') {
+      if (this.state === STATE.FLEEING) {
+        this._setFleeTarget(new THREE.Vector3(this.position.x - nx * 20, 0, this.position.z - nz * 20));
+      }
+      return true;
+    }
+
+    // Check map boundaries
+    const half = (this.terrain.size * 0.5) - 10;
+    if (nextX < -half || nextX > half || nextZ < -half || nextZ > half) {
+      if (this.state === STATE.FLEEING) {
+        this._target = new THREE.Vector3(clamp(-nextX * 0.8, -half, half), 0, clamp(-nextZ * 0.8, -half, half));
+      }
+      return true;
+    }
+
+    this.position.x = nextX;
+    this.position.z = nextZ;
 
     // Terrain follow
     const h = this.terrain.getHeightAt(this.position.x, this.position.z);
     this.position.y = h;
+
+    // If moose in water, slow down and sink slightly to "wade"
+    if (this.species === 'Moose' && isWater) {
+      const depth = this.waterSystem.waterLevel - h;
+      this.position.y = this.waterSystem.waterLevel - depth * 0.5; // Wade partially submerged
+      spd *= 0.5; // Slow down in water
+    }
 
     // Rotate mesh to face direction
     if (this.mesh) this.mesh.rotation.y = Math.atan2(nx, nz);
@@ -284,25 +346,38 @@ export class Animal {
   }
 
   _setFleeTarget(playerPos) {
-    // Move directly away from player
+    // Move directly away from player/source
     const dx = this.position.x - playerPos.x;
     const dz = this.position.z - playerPos.z;
     const len = Math.sqrt(dx*dx + dz*dz) || 1;
     const dist = 60 + Math.random() * 40;
+    
+    const half = (this.terrain.size * 0.5) - 20;
+    let tx = this.position.x + (dx/len) * dist;
+    let tz = this.position.z + (dz/len) * dist;
+
+    // Bounce target back into map bounds
+    if (tx < -half || tx > half) tx = -tx * 0.5;
+    if (tz < -half || tz > half) tz = -tz * 0.5;
+
     this._target = new THREE.Vector3(
-      clamp(this.position.x + (dx/len)*dist, -240, 240),
+      clamp(tx, -half, half),
       0,
-      clamp(this.position.z + (dz/len)*dist, -240, 240),
+      clamp(tz, -half, half),
     );
   }
 
-  takeDamage(dmg) {
+  takeDamage(dmg, weaponType) {
     this.hp -= dmg;
     if (this.hp <= 0) this._die();
     else {
       this.state = STATE.FLEEING;
       this._fleeTimer = 0;
     }
+  }
+
+  getMaxShotgunRange(baseRange) {
+    return baseRange;
   }
 
   _die() {
@@ -322,6 +397,7 @@ export class Animal {
       case 'Deer':   this.audio.playDeerSnort();  break;
       case 'Elk':    this.audio.playElkBugle();   break;
       case 'Bear':   this.audio.playBearGrowl();  break;
+      case 'Moose':  this.audio.playMooseCall();  break;
     }
   }
 

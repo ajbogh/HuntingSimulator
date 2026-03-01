@@ -45,11 +45,9 @@ export class WeaponManager {
 
   fire() {
     const w = this.current;
-    if (w.constructor.name === 'Bow') {
-      w.fire(this.camera, this._animals, this._onHit);
-    } else {
-      w.fire(this.camera, this._animals, this._onHit);
-    }
+    w.fire(this.camera, this._animals, (animal, dmg) => {
+      if (this._onHit) this._onHit(animal, dmg, w.name);
+    });
   }
 
   reload() { this.current.reload(); }
@@ -58,7 +56,11 @@ export class WeaponManager {
     for (const w of this.weapons) w.update(dt);
     // Arrow-animal collision
     const bow = this.weapons[2];
-    if (bow.testArrowCollisions) bow.testArrowCollisions(this._animals);
+    if (bow.testArrowCollisions) {
+      bow.testArrowCollisions(this._animals, (animal, dmg, weaponName) => {
+        if (this._onHit) this._onHit(animal, dmg, weaponName);
+      });
+    }
   }
 
   get isAiming() { return this._aiming; }

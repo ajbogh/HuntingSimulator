@@ -8,6 +8,11 @@ export class AudioManager {
     this._masterGain = null;
     this._ambientNode = null;
     this._initialized = false;
+    this._environment = 'generic'; // e.g., 'Open Mountain', 'Mixed Boreal'
+  }
+
+  setEnvironment(name) {
+    this._environment = name;
   }
 
   /** Must be called from a user gesture (click / pointer lock). */
@@ -62,68 +67,153 @@ export class AudioManager {
   playRifleShot() {
     if (!this._initialized) return;
     const t = this._ctx.currentTime;
-    // White noise burst
-    const out = this._out(0.9);
-    const src = this._ctx.createBufferSource();
-    src.buffer = this._noiseBuffer(0.4);
-    const hp = this._ctx.createBiquadFilter();
-    hp.type = 'highpass'; hp.frequency.value = 800;
-    src.connect(hp); hp.connect(out);
-    const env = this._ctx.createGain();
-    hp.connect(env); env.connect(this._masterGain);
-    env.gain.setValueAtTime(0.9, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
-    src.start(t); src.stop(t + 0.4);
 
-    // Low boom
+    // 1. Sharp "BANG" (Initial explosive crack)
+    const crack = this._ctx.createBufferSource();
+    crack.buffer = this._noiseBuffer(0.15);
+    const crackFilter = this._ctx.createBiquadFilter();
+    crackFilter.type = 'highpass'; crackFilter.frequency.value = 600;
+    const crackGain = this._ctx.createGain();
+    crackGain.gain.setValueAtTime(2.0, t);
+    crackGain.gain.exponentialRampToValueAtTime(0.01, t + 0.1);
+    crack.connect(crackFilter); crackFilter.connect(crackGain); crackGain.connect(this._masterGain);
+    crack.start(t);
+
+    // 2. Punchy Body
     const osc = this._ctx.createOscillator();
-    osc.type = 'sine'; osc.frequency.setValueAtTime(120, t);
-    osc.frequency.exponentialRampToValueAtTime(40, t + 0.3);
-    const og = this._ctx.createGain();
-    og.gain.setValueAtTime(0.5, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
-    osc.connect(og); og.connect(this._masterGain);
-    osc.start(t); osc.stop(t + 0.35);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(40, t + 0.12);
+    const bodyGain = this._ctx.createGain();
+    bodyGain.gain.setValueAtTime(1.5, t);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    osc.connect(bodyGain); bodyGain.connect(this._masterGain);
+    osc.start(t); osc.stop(t + 0.25);
+
+    // 3. Brighter Rolling Reverb (The "Tail")
+    const tail = this._ctx.createBufferSource();
+    tail.buffer = this._noiseBuffer(2.5);
+    const tailFilter = this._ctx.createBiquadFilter();
+    tailFilter.type = 'lowpass'; tailFilter.frequency.value = 1800;
+    const tailGain = this._ctx.createGain();
+    tailGain.gain.setValueAtTime(0, t);
+    tailGain.gain.linearRampToValueAtTime(0.5, t + 0.05);
+    tailGain.gain.exponentialRampToValueAtTime(0.001, t + 2.0);
+    tail.connect(tailFilter); tailFilter.connect(tailGain); tailGain.connect(this._masterGain);
+    tail.start(t);
+
+    // 4. Environmental Echoes
+    const isMountain = this._environment === 'Open Mountain';
+    const echoConfig = isMountain 
+      ? [ 
+          { d: 0.85, g: 0.35, f: 600, dur: 2.2 } 
+        ] // Single long "rolling thunder" echo
+      : [ 
+          { d: 0.25, g: 0.15, f: 800, dur: 0.3 }, 
+          { d: 0.55, g: 0.05, f: 400, dur: 0.3 } 
+        ]; // Forest dampening
+
+    echoConfig.forEach(cfg => {
+      const et = t + cfg.d;
+      const echo = this._ctx.createBufferSource();
+      echo.buffer = this._noiseBuffer(cfg.dur);
+      const echoFilter = this._ctx.createBiquadFilter();
+      echoFilter.type = 'lowpass'; echoFilter.frequency.value = cfg.f;
+      const echoGain = this._ctx.createGain();
+      echoGain.gain.setValueAtTime(cfg.g, et);
+      echoGain.gain.exponentialRampToValueAtTime(0.001, et + cfg.dur - 0.05);
+      echo.connect(echoFilter); echoFilter.connect(echoGain); echoGain.connect(this._masterGain);
+      echo.start(et);
+    });
   }
 
   playShotgunBlast() {
     if (!this._initialized) return;
     const t = this._ctx.currentTime;
-    const out = this._out(1.0);
-    const src = this._ctx.createBufferSource();
-    src.buffer = this._noiseBuffer(0.6);
-    const lp = this._ctx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 3000;
-    src.connect(lp);
-    const env = this._ctx.createGain();
-    lp.connect(env); env.connect(this._masterGain);
-    env.gain.setValueAtTime(1.0, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
-    src.start(t); src.stop(t + 0.6);
 
-    // Low rumble
-    const osc = this._ctx.createOscillator();
-    osc.type = 'sawtooth'; osc.frequency.setValueAtTime(80, t);
-    osc.frequency.exponentialRampToValueAtTime(30, t + 0.5);
-    const og = this._ctx.createGain();
-    og.gain.setValueAtTime(0.6, t);
-    og.gain.exponentialRampToValueAtTime(0.001, t + 0.5);
-    osc.connect(og); og.connect(this._masterGain);
-    osc.start(t); osc.stop(t + 0.6);
+    // 1. Initial Blast
+    const blast = this._ctx.createBufferSource();
+    blast.buffer = this._noiseBuffer(0.3);
+    const blastFilter = this._ctx.createBiquadFilter();
+    blastFilter.type = 'lowpass'; blastFilter.frequency.value = 2500;
+    const blastGain = this._ctx.createGain();
+    blastGain.gain.setValueAtTime(1.5, t);
+    blastGain.gain.exponentialRampToValueAtTime(0.01, t + 0.25);
+    blast.connect(blastFilter); blastFilter.connect(blastGain); blastGain.connect(this._masterGain);
+    blast.start(t);
+
+    // 2. Heavy Body
+    const sub = this._ctx.createOscillator();
+    sub.type = 'sawtooth';
+    sub.frequency.setValueAtTime(100, t);
+    sub.frequency.exponentialRampToValueAtTime(30, t + 0.2);
+    const subGain = this._ctx.createGain();
+    subGain.gain.setValueAtTime(1.0, t);
+    subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    sub.connect(subGain); subGain.connect(this._masterGain);
+    sub.start(t); sub.stop(t + 0.35);
+
+    // 3. Environmental Echoes
+    const isMountain = this._environment === 'Open Mountain';
+    const echoConfig = isMountain
+      ? [ 
+          { d: 0.65, g: 0.15, f: 500, dur: 0.6 } 
+        ] // Quieter, single shotgun echo
+      : [ 
+          { d: 0.3, g: 0.12, f: 400, dur: 0.4 } 
+        ]; // Forest thud
+
+    echoConfig.forEach(cfg => {
+      const et = t + cfg.d;
+      const echo = this._ctx.createBufferSource();
+      echo.buffer = this._noiseBuffer(cfg.dur);
+      const echoFilter = this._ctx.createBiquadFilter();
+      echoFilter.type = 'lowpass'; echoFilter.frequency.value = cfg.f;
+      const echoGain = this._ctx.createGain();
+      echoGain.gain.setValueAtTime(cfg.g, et);
+      echoGain.gain.exponentialRampToValueAtTime(0.001, et + cfg.dur - 0.05);
+      echo.connect(echoFilter); echoFilter.connect(echoGain); echoGain.connect(this._masterGain);
+      echo.start(et);
+    });
   }
 
   playBowRelease() {
     if (!this._initialized) return;
     const t = this._ctx.currentTime;
+
+    // 1. String "Thrum"
     const osc = this._ctx.createOscillator();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(400, t);
-    osc.frequency.exponentialRampToValueAtTime(200, t + 0.1);
-    const env = this._ctx.createGain();
-    env.gain.setValueAtTime(0.35, t);
-    env.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
-    osc.connect(env); env.connect(this._masterGain);
-    osc.start(t); osc.stop(t + 0.15);
+    osc.frequency.setValueAtTime(150, t);
+    osc.frequency.exponentialRampToValueAtTime(50, t + 0.15);
+    const oscGain = this._ctx.createGain();
+    oscGain.gain.setValueAtTime(0.4, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    osc.connect(oscGain); oscGain.connect(this._masterGain);
+    osc.start(t); osc.stop(t + 0.2);
+
+    // 2. High "Snap" (string hitting limb/rest)
+    const snap = this._ctx.createBufferSource();
+    snap.buffer = this._noiseBuffer(0.05);
+    const snapFilter = this._ctx.createBiquadFilter();
+    snapFilter.type = 'bandpass'; snapFilter.frequency.value = 1200;
+    const snapGain = this._ctx.createGain();
+    snapGain.gain.setValueAtTime(0.2, t);
+    snapGain.gain.exponentialRampToValueAtTime(0.01, t + 0.04);
+    snap.connect(snapFilter); snapFilter.connect(snapGain); snapGain.connect(this._masterGain);
+    snap.start(t);
+
+    // 3. Arrow whiz (short burst of filtered noise)
+    const whiz = this._ctx.createBufferSource();
+    whiz.buffer = this._noiseBuffer(0.2);
+    const whizFilter = this._ctx.createBiquadFilter();
+    whizFilter.type = 'bandpass'; whizFilter.frequency.value = 3000;
+    const whizGain = this._ctx.createGain();
+    whizGain.gain.setValueAtTime(0, t);
+    whizGain.gain.linearRampToValueAtTime(0.1, t + 0.05);
+    whizGain.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    whiz.connect(whizFilter); whizFilter.connect(whizGain); whizGain.connect(this._masterGain);
+    whiz.start(t);
   }
 
   playBowDraw() {
@@ -198,6 +288,44 @@ export class AudioManager {
     eg.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
     src.connect(lp); lp.connect(eg); eg.connect(this._masterGain);
     src.start(t); src.stop(t + 1.65);
+  }
+
+  playMooseCall() {
+    if (!this._initialized) return;
+    const t = this._ctx.currentTime;
+    // Low frequency "Urr-uh" grunt
+    [0, 0.4].forEach(d => {
+      const dt = t + d;
+      const osc = this._ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(80, dt);
+      osc.frequency.exponentialRampToValueAtTime(60, dt + 0.3);
+      const lp = this._ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 250;
+      const eg = this._ctx.createGain();
+      eg.gain.setValueAtTime(0, dt);
+      eg.gain.linearRampToValueAtTime(0.4, dt + 0.05);
+      eg.gain.exponentialRampToValueAtTime(0.001, dt + 0.35);
+      osc.connect(lp); lp.connect(eg); eg.connect(this._masterGain);
+      osc.start(dt); osc.stop(dt + 0.4);
+    });
+  }
+
+  playQuack() {
+    if (!this._initialized) return;
+    const t = this._ctx.currentTime;
+    const osc = this._ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(450, t);
+    osc.frequency.exponentialRampToValueAtTime(300, t + 0.15);
+    const lp = this._ctx.createBiquadFilter();
+    lp.type = 'bandpass'; lp.frequency.value = 600;
+    const eg = this._ctx.createGain();
+    eg.gain.setValueAtTime(0, t);
+    eg.gain.linearRampToValueAtTime(0.3, t + 0.02);
+    eg.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+    osc.connect(lp); lp.connect(eg); eg.connect(this._masterGain);
+    osc.start(t); osc.stop(t + 0.16);
   }
 
   // ── Ambient ─────────────────────────────────────────────────────────

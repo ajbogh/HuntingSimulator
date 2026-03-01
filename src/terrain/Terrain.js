@@ -24,6 +24,7 @@ export class Terrain {
     const N = this.verts;
     const hm = new Float32Array(N * N);
 
+    const riverNoise = new Noise(seed + 100);
     for (let iz = 0; iz < N; iz++) {
       for (let ix = 0; ix < N; ix++) {
         const nx = (ix / (N - 1)) * noiseFreq;
@@ -37,7 +38,25 @@ export class Terrain {
         } else {
           h = (noise.fbm(nx, nz, octaves, 1.0) + 1) * 0.5; // remap to [0,1]
         }
-        hm[iz * N + ix] = h * heightScale;
+        
+        h *= heightScale;
+
+        // River carving
+        if (this.mapConfig.riverEffect) {
+          const worldX = (ix / (N - 1) - 0.5) * SIZE;
+          const worldZ = (iz / (N - 1) - 0.5) * SIZE;
+          
+          // Use noise to create a winding river path across the map
+          const riverPath = riverNoise.perlin2(worldX * 0.003, worldZ * 0.003) * 150;
+          const distToRiver = Math.abs(worldX - riverPath);
+          
+          if (distToRiver < 40) {
+            const depth = (1 - (distToRiver / 40)) * 6;
+            h = Math.max(waterLevel - 3, h - depth);
+          }
+        }
+
+        hm[iz * N + ix] = h;
       }
     }
 
@@ -62,7 +81,12 @@ export class Terrain {
     for (let i = 0; i < pos.count; i++) {
       const h = hm[i];
       pos.setY(i, h);
-      const c = this._vertexColor(h, snowMin, rockMin, grassMin, waterLevel);
+      let c;
+      if (this.mapConfig.isWinter) {
+        c = this._winterVertexColor(h);
+      } else {
+        c = this._vertexColor(h, snowMin, rockMin, grassMin, waterLevel);
+      }
       colors.push(c.r, c.g, c.b);
     }
 
@@ -78,6 +102,16 @@ export class Terrain {
     this.mesh.receiveShadow = true;
     this.mesh.castShadow = false;
     this.mesh.name = 'terrain';
+  }
+
+  _winterVertexColor(h) {
+    // Pure snow with blueish tint in shadows/valleys
+    const t = Math.min(h / this.mapConfig.heightScale, 1.0);
+    return {
+      r: 0.9 + t * 0.1,
+      g: 0.92 + t * 0.08,
+      b: 1.0
+    };
   }
 
   _smooth(hm, N, passes) {

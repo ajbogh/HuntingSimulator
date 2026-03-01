@@ -2,9 +2,11 @@ import { Deer   } from './Deer.js';
 import { Elk    } from './Elk.js';
 import { Bear   } from './Bear.js';
 import { Rabbit } from './Rabbit.js';
+import { Moose  } from './Moose.js';
+import { Duck   } from './Duck.js';
 import { randRange } from '../utils/MathUtils.js';
 
-const CONSTRUCTORS = { deer: Deer, elk: Elk, bear: Bear, rabbit: Rabbit };
+const CONSTRUCTORS = { deer: Deer, elk: Elk, bear: Bear, rabbit: Rabbit, moose: Moose, duck: Duck };
 
 export class AnimalManager {
   constructor(scene, terrain, trailSystem, waterSystem, plantSystem, audio, footprintSystem, scatSystem) {
@@ -20,28 +22,59 @@ export class AnimalManager {
     this.animals = []; // All Animal instances
   }
 
-  spawnFromConfig(animalSpawns, waterLevel, heightScale) {
+  spawnFromConfig(mapConfig, playerPos = null, playerNoise = 0) {
+    const { animalSpawns, waterLevel, heightScale } = mapConfig;
     const half = this.terrain.size * 0.5 - 30;
     for (const [type, count] of Object.entries(animalSpawns)) {
       const Ctor = CONSTRUCTORS[type];
       if (!Ctor) continue;
+      
+      const isWaterMap = waterLevel > 0;
+      if (type === 'duck' && !isWaterMap) continue;
+
       for (let i = 0; i < count; i++) {
         const animal = new Ctor(
           this.scene, this.terrain, this.trail, this.water, this.plants, this.audio,
+          mapConfig
         );
-        // Find valid spawn position — store best found so far so we never
-        // place an animal at an invalid fallback position.
+
         let x = 0, z = 0, found = false;
-        for (let a = 0; a < 200; a++) {
-          const tx = randRange(-half, half);
-          const tz = randRange(-half, half);
-          if (this.terrain.getHeightAt(tx, tz) >= waterLevel + 1 &&
-              this.terrain.getSlopeAt(tx, tz) <= 0.5) {
-            x = tx; z = tz; found = true; break;
-          }
+        
+        if (type === 'duck') {
+            // Duck specific spawn
+            if (Math.random() < 0.5) {
+                // Spawn outside map and fly in
+                const side = Math.random() < 0.5 ? 1 : -1;
+                x = randRange(300, 400) * side;
+                z = randRange(-400, 400);
+                animal.spawnAt(x, z, true, playerPos, playerNoise); // true = outside
+                found = true;
+            } else {
+                // Spawn on water
+                for (let a = 0; a < 200; a++) {
+                    const tx = randRange(-half, half);
+                    const tz = randRange(-half, half);
+                    if (this.water.isUnderwater(tx, tz)) {
+                        x = tx; z = tz; found = true; break;
+                    }
+                }
+                if (found) animal.spawnAt(x, z, false);
+            }
+        } else {
+            // Standard spawn
+            for (let a = 0; a < 200; a++) {
+              const tx = randRange(-half, half);
+              const tz = randRange(-half, half);
+              if (this.terrain.getHeightAt(tx, tz) >= waterLevel + 1 &&
+                  this.terrain.getSlopeAt(tx, tz) <= 0.5) {
+                x = tx; z = tz; found = true; break;
+              }
+            }
+            if (found) animal.spawnAt(x, z);
         }
-        if (!found) continue; // skip rather than place in water
-        animal.spawnAt(x, z);
+
+        if (!found) continue;
+
         // Provide scat emitter
         animal._emitScat = () => {
           if (this.scat) this.scat.emit(animal.position.x, animal.position.z, animal.species);
@@ -53,7 +86,7 @@ export class AnimalManager {
 
   update(dt, playerPos, playerNoise, windDir, dayTime) {
     for (const animal of this.animals) {
-      animal.update(dt, playerPos, playerNoise, windDir, dayTime);
+      animal.update(dt, playerPos, playerNoise, windDir, dayTime, this.animals);
       if (!animal.isDead && this.footprints) {
         this.footprints.emitIfMoved(animal);
       }
