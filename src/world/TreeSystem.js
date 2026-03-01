@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Noise } from '../utils/Noise.js';
 import { randRange } from '../utils/MathUtils.js';
+import { createBarkTexture, createLeafTexture } from '../utils/TextureUtils.js';
 
 const COLLISION_RADIUS = 1.0; // metres — player push-out
 
@@ -11,6 +13,18 @@ export class TreeSystem {
     this.mapConfig = mapConfig;
     this.treeData = []; // { x, z, radius }
     this._meshes = [];
+    
+    // Create textures
+    if (this.mapConfig.isWinter) {
+      this.barkTexture = createBarkTexture('#4d3b35', '#a0a0a0'); // Frosty bark
+      this.coniferTexture = createLeafTexture('#1a301a', '#ffffff', true); // Snow on needles
+      this.deciduousTexture = createLeafTexture('#3a3a3a', '#ffffff', false); // Bare/snowy branches
+    } else {
+      this.barkTexture = createBarkTexture();
+      this.coniferTexture = createLeafTexture('#1a3a1a', '#2a5a2a', true);
+      this.deciduousTexture = createLeafTexture('#3a6a1a', '#4a7a2a', false);
+    }
+    
     this._build();
   }
 
@@ -51,29 +65,101 @@ export class TreeSystem {
   }
 
   _buildConifers(positions) {
-    // Trunk: cylinder, Canopy: cone
-    const trunkGeo  = new THREE.CylinderGeometry(0.2, 0.35, 2.5, 7);
-    const canopyGeo = new THREE.ConeGeometry(1.6, 5.0, 8);
-    const trunkMat  = new THREE.MeshLambertMaterial({ color: 0x5a3a1a });
-    const canopyMat = new THREE.MeshLambertMaterial({ color: 0x2a5a2a });
+    // 1. Create Trunk & Branch Geometry (Wood)
+    const woodGeos = [];
+    
+    // Main Trunk
+    const trunkGeo = new THREE.CylinderGeometry(0.05, 0.25, 6.0, 7);
+    trunkGeo.translate(0, 3.0, 0); 
+    woodGeos.push(trunkGeo);
 
-    const trunkMesh  = new THREE.InstancedMesh(trunkGeo,  trunkMat,  positions.length);
-    const canopyMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, positions.length);
+    // Branches - thicker and more substantial
+    const branchRings = 14;
+    const branchesPerRing = 6;
+    for (let r = 0; r < branchRings; r++) {
+      const height = 1.8 + (r / branchRings) * 4.0;
+      const ringScale = 1.0 - (r / branchRings); 
+      
+      for (let b = 0; b < branchesPerRing; b++) {
+        const angle = (b / branchesPerRing) * Math.PI * 2 + (r * 0.7);
+        const length = (2.0 + Math.random() * 0.5) * ringScale;
+        
+        // Thicker branches (smaller trunks)
+        const branchGeo = new THREE.CylinderGeometry(0.02, 0.08, length, 5);
+        branchGeo.rotateX(Math.PI * 0.55); 
+        branchGeo.translate(0, length * 0.5, 0); 
+        branchGeo.rotateY(angle);
+        branchGeo.translate(0, height, 0);
+        woodGeos.push(branchGeo);
+      }
+    }
+    const woodGeo = BufferGeometryUtils.mergeGeometries(woodGeos);
+    const woodMat = new THREE.MeshLambertMaterial({ 
+      map: this.barkTexture,
+      color: 0xffffff
+    });
+
+    // 2. Create Needle Clump Geometry
+    const foliageGeos = [];
+    for (let r = 0; r < branchRings; r++) {
+      const height = 1.8 + (r / branchRings) * 4.0;
+      const ringScale = 1.0 - (r / branchRings);
+      
+      for (let b = 0; b < branchesPerRing; b++) {
+        const angle = (b / branchesPerRing) * Math.PI * 2 + (r * 0.7);
+        const length = (2.0 + Math.random() * 0.5) * ringScale;
+        
+        const clumpsPerBranch = 3;
+        for (let c = 0; c < clumpsPerBranch; c++) {
+          const t = (c + 1) / clumpsPerBranch;
+          const needleSize = (0.9 + Math.random() * 0.3) * ringScale;
+          const p1 = new THREE.PlaneGeometry(needleSize, needleSize);
+          const p2 = p1.clone().rotateY(Math.PI * 0.5);
+          const p3 = p1.clone().rotateX(Math.PI * 0.5);
+          const clump = BufferGeometryUtils.mergeGeometries([p1, p2, p3]);
+          
+          const dist = length * t;
+          const bx = Math.sin(angle) * dist * Math.sin(Math.PI * 0.55);
+          const bz = Math.cos(angle) * dist * Math.sin(Math.PI * 0.55);
+          const by = height + Math.cos(Math.PI * 0.55) * dist;
+          
+          clump.translate(bx, by, bz);
+          foliageGeos.push(clump);
+        }
+      }
+    }
+    // Top spike
+    for (let i = 0; i < 4; i++) {
+        const topP = new THREE.CylinderGeometry(0, 0.4, 1.2, 4);
+        topP.rotateY((i / 4) * Math.PI);
+        topP.translate(0, 6.0, 0);
+        foliageGeos.push(topP);
+    }
+
+    const foliageGeo = BufferGeometryUtils.mergeGeometries(foliageGeos);
+    const foliageMat = new THREE.MeshLambertMaterial({ 
+      map: this.coniferTexture,
+      alphaTest: 0.2,
+      transparent: true,
+      side: THREE.DoubleSide
+    });
+
+    const trunkMesh   = new THREE.InstancedMesh(woodGeo,    woodMat,    positions.length);
+    const canopyMesh  = new THREE.InstancedMesh(foliageGeo, foliageMat, positions.length);
     trunkMesh.castShadow  = true;
     canopyMesh.castShadow = true;
 
     const dummy = new THREE.Object3D();
     positions.forEach(({ x, z, h }, i) => {
-      const scale = 0.7 + Math.random() * 0.8;
-      dummy.position.set(x, h + 1.25 * scale, z);
+      const scale = 0.7 + Math.random() * 1.0;
+      const rotY = Math.random() * Math.PI * 2;
+      
+      dummy.position.set(x, h, z);
       dummy.scale.set(scale, scale, scale);
-      dummy.rotation.y = Math.random() * Math.PI * 2;
+      dummy.rotation.set(0, rotY, 0);
       dummy.updateMatrix();
+      
       trunkMesh.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(x, h + 2.5 * scale + 2.5 * scale * 0.5, z);
-      dummy.scale.set(scale, scale, scale);
-      dummy.updateMatrix();
       canopyMesh.setMatrixAt(i, dummy.matrix);
 
       this.treeData.push({ x, z, radius: COLLISION_RADIUS * scale });
@@ -86,29 +172,92 @@ export class TreeSystem {
   }
 
   _buildDeciduous(positions) {
-    // Trunk: cylinder, Canopy: sphere
-    const trunkGeo  = new THREE.CylinderGeometry(0.18, 0.28, 3.0, 7);
-    const canopyGeo = new THREE.SphereGeometry(2.0, 8, 6);
-    const trunkMat  = new THREE.MeshLambertMaterial({ color: 0x4a2e0e });
-    const canopyMat = new THREE.MeshLambertMaterial({ color: 0x3a6a1a });
+    // 1. Create Wood Geometry
+    const woodGeos = [];
+    
+    // Main Trunk
+    const trunkHeight = 6.0;
+    const trunkGeo = new THREE.CylinderGeometry(0.12, 0.35, trunkHeight, 7);
+    trunkGeo.translate(0, trunkHeight * 0.5, 0);
+    woodGeos.push(trunkGeo);
 
-    const trunkMesh  = new THREE.InstancedMesh(trunkGeo,  trunkMat,  positions.length);
-    const canopyMesh = new THREE.InstancedMesh(canopyGeo, canopyMat, positions.length);
+    // 3-4 Thicker Horizontal Branches (Sub-trunks)
+    const numBranches = 3 + Math.floor(Math.random() * 2);
+    const branchHeight = 3.5;
+    const foliageGeos = [];
+
+    for (let i = 0; i < numBranches; i++) {
+      const angle = (i / numBranches) * Math.PI * 2 + (Math.random() * 0.5);
+      const branchLength = 2.5 + Math.random() * 1.5;
+      
+      // Substantial branch (smaller trunk)
+      const bGeo = new THREE.CylinderGeometry(0.06, 0.15, branchLength, 6);
+      // Rotate to horizontal and tilt up slightly
+      bGeo.rotateZ(Math.PI * 0.45); 
+      bGeo.translate(0, branchLength * 0.5, 0);
+      bGeo.rotateY(angle);
+      bGeo.translate(0, branchHeight + (Math.random() * 1.0), 0);
+      woodGeos.push(bGeo);
+
+      // Large foliage clump at the end of each branch
+      const clumpSize = 1.8 + Math.random() * 1.0;
+      const s1 = new THREE.SphereGeometry(clumpSize, 8, 8);
+      const s2 = new THREE.SphereGeometry(clumpSize * 0.8, 8, 8);
+      s2.translate(clumpSize * 0.5, clumpSize * 0.4, 0);
+      const s3 = new THREE.SphereGeometry(clumpSize * 0.8, 8, 8);
+      s3.translate(-clumpSize * 0.4, clumpSize * 0.6, clumpSize * 0.3);
+      
+      const clump = BufferGeometryUtils.mergeGeometries([s1, s2, s3]);
+      
+      // Position at the end of the branch
+      const dist = branchLength * 0.9;
+      const bx = Math.sin(angle) * dist * Math.sin(Math.PI * 0.45);
+      const bz = Math.cos(angle) * dist * Math.sin(Math.PI * 0.45);
+      const by = branchHeight + 1.0 + Math.cos(Math.PI * 0.45) * branchLength;
+      
+      clump.translate(bx, by, bz);
+      foliageGeos.push(clump);
+    }
+
+    // Top center canopy
+    const topSize = 2.2;
+    const topS = new THREE.SphereGeometry(topSize, 8, 8);
+    const topS2 = new THREE.SphereGeometry(topSize * 0.7, 8, 8);
+    topS2.translate(0.8, 1.0, 0.5);
+    const topClump = BufferGeometryUtils.mergeGeometries([topS, topS2]);
+    topClump.translate(0, trunkHeight + 1.0, 0);
+    foliageGeos.push(topClump);
+
+    const woodGeo = BufferGeometryUtils.mergeGeometries(woodGeos);
+    const woodMat = new THREE.MeshLambertMaterial({ 
+      map: this.barkTexture,
+      color: 0xffffff
+    });
+
+    const foliageGeo = BufferGeometryUtils.mergeGeometries(foliageGeos);
+    const foliageMat = new THREE.MeshLambertMaterial({ 
+      map: this.deciduousTexture,
+      alphaTest: 0.2,
+      transparent: true,
+      side: THREE.DoubleSide
+    });
+
+    const trunkMesh   = new THREE.InstancedMesh(woodGeo,    woodMat,    positions.length);
+    const canopyMesh  = new THREE.InstancedMesh(foliageGeo, foliageMat, positions.length);
     trunkMesh.castShadow  = true;
     canopyMesh.castShadow = true;
 
     const dummy = new THREE.Object3D();
     positions.forEach(({ x, z, h }, i) => {
-      const scale = 0.8 + Math.random() * 0.7;
-      dummy.position.set(x, h + 1.5 * scale, z);
-      dummy.scale.set(scale, scale, scale);
-      dummy.rotation.y = Math.random() * Math.PI * 2;
-      dummy.updateMatrix();
-      trunkMesh.setMatrixAt(i, dummy.matrix);
+      const scale = 0.8 + Math.random() * 0.8;
+      const rotY = Math.random() * Math.PI * 2;
 
-      dummy.position.set(x, h + 3.0 * scale + 2.0 * scale * 0.5, z);
+      dummy.position.set(x, h, z);
       dummy.scale.set(scale, scale, scale);
+      dummy.rotation.set(0, rotY, 0);
       dummy.updateMatrix();
+      
+      trunkMesh.setMatrixAt(i, dummy.matrix);
       canopyMesh.setMatrixAt(i, dummy.matrix);
 
       this.treeData.push({ x, z, radius: COLLISION_RADIUS * 1.2 * scale });

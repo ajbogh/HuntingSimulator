@@ -144,15 +144,14 @@ export class Bow extends Weapon {
   }
 
   /** Called each frame by WeaponManager to test arrow-animal collisions. */
-  testArrowCollisions(animals) {
-    if (!this._onHit) return;
+  testArrowCollisions(animals, onHit) {
     for (const arrow of this._arrows) {
       if (!arrow.alive) continue;
       for (const animal of animals) {
         if (animal.isDead) continue;
         const sphere = animal.boundingSphere;
         if (arrow.position.distanceTo(sphere.center) < sphere.radius + 0.3) {
-          this._onHit(animal, this._damage);
+          if (onHit) onHit(animal, this._damage, 'Bow');
           arrow.alive = false;
           break;
         }

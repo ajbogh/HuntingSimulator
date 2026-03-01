@@ -23,6 +23,7 @@ export class Game {
 
     this._running  = false;
     this._paused   = false;
+    this._won      = false;
     this._dayTime  = 0.25; // start at dawn
     this._kills    = 0;
 
@@ -93,6 +94,7 @@ export class Game {
 
     // Audio
     this.audio = new AudioManager();
+    this.audio.setEnvironment(cfg.name);
 
     // HUD
     this.hud = new HUD(document.getElementById('hud'));
@@ -108,27 +110,35 @@ export class Game {
       this.renderer.domElement,
       this.terrain,
       this.trees,
+      this.water,
       this.audio,
     );
 
     // Spawn player on terrain centre
-    const startH = this.terrain.getHeightAt(0, 0);
-    this.camera.position.set(0, startH + 1.7, 0);
+    const startTerrainH = this.terrain.getHeightAt(0, 0);
+    const startWaterH = this.water ? this.water.waterLevel : -999;
+    const spawnH = Math.max(startTerrainH, startWaterH) + 1.7;
+    this.camera.position.set(0, spawnH, 0);
 
     // Animals
     this.animalMgr = new AnimalManager(
       this.scene, this.terrain, this.trails, this.water, this.plants, this.audio,
       this.footprints, this.scat,
     );
-    this.animalMgr.spawnFromConfig(cfg.animalSpawns, cfg.waterLevel, cfg.heightScale);
+    this.animalMgr.spawnFromConfig(
+      cfg, 
+      this.camera.position,
+      this.player.noiseLevel
+    );
     this._totalAnimals = this.animalMgr.list.length;
     this.hud.setKills(0, this._totalAnimals);
 
     // Weapons
     this.weaponMgr = new WeaponManager(this.scene, this.camera, this.audio, this.startingWeapon);
     this.weaponMgr.setAnimals(this.animalMgr.list);
-    this.weaponMgr.setHitCallback((animal, dmg) => {
-      animal.takeDamage(dmg);
+    this.weaponMgr.setHitCallback((animal, dmg, weaponName) => {
+      if (animal.isDead) return;
+      animal.takeDamage(dmg, weaponName);
       if (animal.isDead) {
         this._kills++;
         this.hud.setKills(this._kills, this._totalAnimals);
@@ -143,7 +153,7 @@ export class Game {
 
     // Store all handlers so dispose() can remove them cleanly
     this._onLock = () => { this.audio.init(); };
-    this._onUnlock = () => { if (!this._goingToMenu) this._showPause(); };
+    this._onUnlock = () => { if (!this._goingToMenu && !this._won) this._showPause(); };
 
     this._onKeyDown = e => {
       if (!this.player.isLocked) return;
@@ -187,20 +197,38 @@ export class Game {
   }
 
   _showWin() {
+    this._won = true;
     this._paused = true;
     if (document.pointerLockElement) document.exitPointerLock();
-    // Reuse pause overlay with a win message
+
     const overlay = document.getElementById('pause-overlay');
-    overlay.querySelector('h2').textContent = 'Hunt Complete!';
-    overlay.querySelector('h2').style.color = '#c8a96e';
+    const h2 = overlay.querySelector('h2');
+    h2.textContent = 'Congratulations!';
+    h2.style.color = '#c8a96e';
+
+    const resumeBtn = document.getElementById('resume-btn');
+    if (resumeBtn) resumeBtn.style.display = 'none';
+
+    const mapBtn = document.getElementById('map-select-btn');
+    if (mapBtn) mapBtn.textContent = 'Main Menu';
+
     overlay.style.display = 'flex';
+    this.hud.hide();
   }
 
   _showPause() {
     this._paused = true;
-    const h2 = document.querySelector('#pause-overlay h2');
+    const overlay = document.getElementById('pause-overlay');
+    const h2 = overlay.querySelector('h2');
     if (h2) { h2.textContent = 'Paused'; h2.style.color = ''; }
-    document.getElementById('pause-overlay').style.display = 'flex';
+
+    const resumeBtn = document.getElementById('resume-btn');
+    if (resumeBtn) resumeBtn.style.display = '';
+
+    const mapBtn = document.getElementById('map-select-btn');
+    if (mapBtn) mapBtn.textContent = 'Map Select';
+
+    overlay.style.display = 'flex';
   }
   _resume() {
     this._paused = false;
@@ -267,18 +295,18 @@ export class Game {
   }
 
   _updateSunPosition() {
-    // Sun rises E, sets W; dayTime 0.25=dawn, 0.5=noon, 0.75=dusk
-    const angle = (this._dayTime - 0.25) * Math.PI * 2;
-    const sunRadius = 150;
-    this._sun.position.set(
-      Math.sin(angle) * sunRadius,
-      Math.cos(angle) * sunRadius,
-      60,
-    );
-    // Dim at night
-    const brightness = Math.max(0, Math.sin(this._dayTime * Math.PI * 2 - Math.PI * 0.5) * 0.5 + 0.5);
-    this._sun.intensity = this.mapConfig.sunIntensity * (0.1 + brightness * 0.9);
-    this._ambient.intensity = 0.2 + brightness * 0.8;
+    // Lock sun at high noon for maximum constant brightness
+    this._sun.position.set(0, 150, 60);
+    this._sun.intensity = this.mapConfig.sunIntensity * 1.2; // Boosted intensity
+    this._ambient.intensity = 0.8; // High ambient light
+
+    // Constant bright sky color
+    const skyColor = new THREE.Color(this.mapConfig.fogColor);
+    const noonColor = new THREE.Color(0xd0e0ff);
+    skyColor.lerp(noonColor, 0.5);
+    
+    this.scene.background = skyColor;
+    if (this.scene.fog) this.scene.fog.color = skyColor;
   }
 
   dispose() {

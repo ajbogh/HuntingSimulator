@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { Weapon } from './Weapon.js';
 
-const PELLET_COUNT = 7;
-const SPREAD_RAD   = 0.06; // radians half-cone
+const PELLET_COUNT = 12; 
+const SPREAD_RAD   = 0.0167; // radians half-cone (~5ft at 150ft)
 
 export class Shotgun extends Weapon {
   constructor(scene, camera, audio) {
@@ -10,8 +10,8 @@ export class Shotgun extends Weapon {
     this.name        = 'Shotgun';
     this.ammo        = 2;
     this.maxAmmo     = 2;
-    this.damage      = 30; // per pellet
-    this.range       = 60;
+    this.damage      = 25; 
+    this.range       = 45.7; // 150 feet
     this.zoom        = 1.5;
     this.reloadTime  = 1.2;
     this._aimFOV     = 75 / this.zoom;
@@ -71,9 +71,17 @@ export class Shotgun extends Weapon {
         .addScaledVector(up,    Math.sin(ay))
         .normalize();
       ray.set(camera.position.clone(), pelletDir);
-      ray.far = this.range;
-      const hit = this._raycastAnimals(ray, animals, this.range);
-      if (hit && onHit) onHit(hit.animal, this.damage);
+      
+      // Allow raycast up to 100m (the max extended range for any animal)
+      ray.far = 100;
+      const hit = this._raycastAnimals(ray, animals, 100);
+      
+      if (hit && onHit) {
+          const rangeLimit = hit.animal.getMaxShotgunRange(this.range);
+          if (hit.distance <= rangeLimit) {
+              onHit(hit.animal, this.damage);
+          }
+      }
     }
     return true;
   }
