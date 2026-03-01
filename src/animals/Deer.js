@@ -12,7 +12,13 @@ export class Deer extends Animal {
     super(scene, terrain, trail, water, plants, audio, 'Deer', STATS);
     this.mapConfig = mapConfig;
     this.isRutting = mapConfig?.isRutting || false;
-    this.isBuck = Math.random() > 0.5;
+    this.isBuck = Math.random() < (mapConfig?.buckRatio ?? 0.5);
+    this._exhausted = false;        // set when losing a fight; cleared on recovery
+    this._fightAnchor = null;       // midpoint locked when bucks enter combat range
+    this._orbitAngle  = 0;
+    this._orbitRadius = 1.25;
+    this._lastFightOpponent = null; // the buck most recently defeated; skipped in searches
+    this._fightCooldown = 0;        // seconds remaining before this buck can fight again
     this.boundingSphere.radius = 0.9;
     this._buildMesh();
   }
@@ -73,6 +79,14 @@ export class Deer extends Animal {
     this.mesh = group;
   }
 
+  /** True when this buck can be challenged or challenge others. */
+  canFight() {
+    return this.isBuck
+      && !this.isDead
+      && this._fightCooldown <= 0
+      && this.state !== STATE.RUT_FIGHTING;
+  }
+
   _decidState(playerPos, noiseLevel, windDir, dayTime, allAnimals) {
     if (this.state === STATE.DEAD) return;
 
@@ -104,83 +118,93 @@ export class Deer extends Animal {
   }
 
   _decidBuckRutState(allAnimals) {
-    // If fighting, check energy
     if (this.state === STATE.RUT_FIGHTING) {
       if (this.energy <= 0) {
+        // Lost the fight — limp away at reduced speed
         this.state = STATE.ROAMING;
         this._targetAnimal = null;
+        this._exhausted = true;
+        this._fightCooldown = 30;
+        this._fightAnchor = null;
         return;
       }
       if (this._targetAnimal && (this._targetAnimal.energy <= 0 || this._targetAnimal.isDead || this._targetAnimal.state !== STATE.RUT_FIGHTING)) {
-        this.state = STATE.ROAMING; 
+        if (this._targetAnimal.energy <= 0 && this.energy > 0) {
+          // Won — boost energy and immediately chase the nearest doe
+          this.energy = Math.max(this.energy, 55);
+          this._lastFightOpponent = this._targetAnimal;
+          this._fightAnchor = null;
+
+          let bestDoe = null, bestDist = 150;
+          for (const a of allAnimals) {
+            if (a.species !== 'Deer' || a.isBuck || a.isDead) continue;
+            const d = dist2D(this.position, a.position);
+            if (d < bestDist) { bestDist = d; bestDoe = a; }
+          }
+          if (bestDoe) {
+            this.state = STATE.RUT_CHASING;
+            this._targetAnimal = bestDoe;
+            return;
+          }
+        }
+        this.state = STATE.ROAMING;
         this._targetAnimal = null;
+        this._fightAnchor = null;
         return;
       }
+      return; // still fighting — nothing to change
     }
 
     if (this.state !== STATE.RUT_FIGHTING && this.state !== STATE.RUT_CHASING) {
-      // Roaming/Looking
-      let nearestDoe = null;
-      let nearestBuck = null;
-      let minDistDoe = 150;
-      let minDistBuck = 120;
+      let nearestDoe = null, nearestBuck = null;
+      // After winning, only engage bucks that directly cross the path (40m);
+      // otherwise full 150m scan. Does always at full range.
+      const buckRange = this._lastFightOpponent ? 40 : 150;
+      let minDistDoe = 150, minDistBuck = buckRange;
 
       allAnimals.forEach(a => {
         if (a === this || a.species !== 'Deer' || a.isDead) return;
+        if (a === this._lastFightOpponent) return;
         const d = dist2D(this.position, a.position);
-        if (a.isBuck) {
-          if (d < minDistBuck) {
-            minDistBuck = d;
-            nearestBuck = a;
-          }
-        } else {
-          if (d < minDistDoe) {
-            minDistDoe = d;
-            nearestDoe = a;
-          }
-        }
+        if (a.isBuck) { if (a.canFight() && d < minDistBuck) { minDistBuck = d; nearestBuck = a; } }
+        else          { if (d < minDistDoe)  { minDistDoe  = d; nearestDoe  = a; } }
       });
 
-      // FIGHT PRIORITY: Try to fight if energy > 50
-      if (nearestBuck && this.energy > 50) {
-        // Find if he is already fighting.
-        const isHeFighting = nearestBuck.state === STATE.RUT_FIGHTING;
-        const isHisTargetSomeoneElse = isHeFighting && nearestBuck._targetAnimal && nearestBuck._targetAnimal !== this;
-        
-        // If he is available (not fighting someone else)
-        if (!isHisTargetSomeoneElse) {
-          this._targetAnimal = nearestBuck;
-          this.state = STATE.RUT_FIGHTING;
-          // Mutual fight initiation
-          if (nearestBuck.state !== STATE.RUT_FIGHTING) {
-            nearestBuck._targetAnimal = this;
-            nearestBuck.state = STATE.RUT_FIGHTING;
-          }
-          return;
-        }
+      // FIGHT PRIORITY: lower energy bar — bucks fight even when tired
+      if (nearestBuck && this.canFight() && this.energy > 25) {
+        this._lastFightOpponent = null; // reset — new fight, new opponent
+        this._targetAnimal = nearestBuck;
+        this.state = STATE.RUT_FIGHTING;
+        nearestBuck._targetAnimal = this;
+        nearestBuck.state = STATE.RUT_FIGHTING;
+        return;
       }
 
-      // CHASE PRIORITY: Only if we didn't find a buck or he was busy
-      if (nearestDoe && this.energy > 30) {
+      // CHASE PRIORITY: higher energy bar — chasing is exhausting
+      if (nearestDoe && this.energy > 50) {
         this._targetAnimal = nearestDoe;
         this.state = STATE.RUT_CHASING;
         return;
       }
-      
-      this.state = STATE.ROAMING;
-    } else if (this.state === STATE.RUT_CHASING) {
-      // If a buck is nearby while chasing, maybe drop the chase and fight?
-      if (this.energy > 60 && Math.random() < 0.2) {
-         let nearbyBuck = allAnimals.find(a => a !== this && a.species === 'Deer' && a.isBuck && !a.isDead && dist2D(this.position, a.position) < 30);
-         if (nearbyBuck && nearbyBuck.state !== STATE.RUT_FIGHTING) {
-            this._targetAnimal = nearbyBuck;
-            this.state = STATE.RUT_FIGHTING;
-            nearbyBuck._targetAnimal = this;
-            nearbyBuck.state = STATE.RUT_FIGHTING;
-            return;
-         }
-      }
 
+      this.state = STATE.ROAMING;
+
+    } else if (this.state === STATE.RUT_CHASING) {
+      // Wider window to interrupt a chase for a fight (60m, 50% chance)
+      if (this.energy > 25 && Math.random() < 0.5) {
+        const nearbyBuck = allAnimals.find(a =>
+          a !== this && a !== this._lastFightOpponent &&
+          a.canFight?.() &&
+          dist2D(this.position, a.position) < 60
+        );
+        if (nearbyBuck) {
+          this._targetAnimal = nearbyBuck;
+          this.state = STATE.RUT_FIGHTING;
+          nearbyBuck._targetAnimal = this;
+          nearbyBuck.state = STATE.RUT_FIGHTING;
+          return;
+        }
+      }
       if (this.energy <= 5) {
         this.state = STATE.ROAMING;
         this._targetAnimal = null;
@@ -225,16 +249,64 @@ export class Deer extends Animal {
   }
 
   _executeState(dt, playerPos) {
-    // Energy consumption
     if (this.state === STATE.RUT_FIGHTING) {
-      this.energy = Math.max(0, this.energy - dt * 2.0); // 1 pt per 0.5s
-    } else if (this.state === STATE.RUT_CHASING) {
-      this.energy = Math.max(0, this.energy - dt * 1.0); // 1 pt per sec
+      this.energy = Math.max(0, this.energy - dt * 2.0);
+
+      if (this._targetAnimal && !this._targetAnimal.isDead) {
+        const dx = this._targetAnimal.position.x - this.position.x;
+        const dz = this._targetAnimal.position.z - this.position.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+
+        if (!this._fightAnchor && dist > 2.5) {
+          // Approach phase — close the gap
+          this._moveToTarget(dt, this._targetAnimal.position, 2.5, this.speed * 0.8);
+        } else {
+          // Lock phase — establish anchor and orbit angle on first entry
+          if (!this._fightAnchor) {
+            this._fightAnchor = new THREE.Vector3(
+              (this.position.x + this._targetAnimal.position.x) * 0.5,
+              0,
+              (this.position.z + this._targetAnimal.position.z) * 0.5,
+            );
+            const ax = this.position.x - this._fightAnchor.x;
+            const az = this.position.z - this._fightAnchor.z;
+            this._orbitAngle  = Math.atan2(az, ax);
+            this._orbitRadius = Math.max(Math.sqrt(ax*ax + az*az), 0.8);
+          }
+
+          // Orbit around anchor at a slow walking pace (~0.4 rad/s)
+          this._orbitAngle += 0.4 * dt;
+          this.position.x = this._fightAnchor.x + Math.cos(this._orbitAngle) * this._orbitRadius;
+          this.position.z = this._fightAnchor.z + Math.sin(this._orbitAngle) * this._orbitRadius;
+          this.position.y = this.terrain.getHeightAt(this.position.x, this.position.z);
+
+          // Face opponent, headbutt oscillation on x-axis
+          if (this.mesh) {
+            this.mesh.rotation.y = Math.atan2(dx, dz);
+            this.mesh.rotation.x = Math.sin(Date.now() * 0.008) * 0.2;
+          }
+        }
+      } else {
+        this.state = STATE.ROAMING;
+      }
+      return; // never fall through to super for RUT_FIGHTING
+    }
+
+    if (this.state === STATE.RUT_CHASING) {
+      this.energy = Math.max(0, this.energy - dt * 1.0);
+    }
+
+    // Tick fight cooldown and clear exhausted flag once it expires
+    if (this._fightCooldown > 0) {
+      this._fightCooldown = Math.max(0, this._fightCooldown - dt);
+    }
+    if (this._exhausted && this._fightCooldown <= 0) {
+      this._exhausted = false;
     }
 
     if (this.isRutting && this.state === STATE.ROAMING) {
-      // Roam faster during rut
-      this._moveAlongTrail(dt, this.speed * 1.5);
+      const speed = this._exhausted ? this.speed * 0.25 : this.speed * 1.5;
+      this._moveAlongTrail(dt, speed);
     } else {
       super._executeState(dt, playerPos);
     }

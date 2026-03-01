@@ -8,11 +8,15 @@ export class AudioManager {
     this._masterGain = null;
     this._ambientNode = null;
     this._initialized = false;
-    this._environment = 'generic'; // e.g., 'Open Mountain', 'Mixed Boreal'
+    this._environment = 'generic';
+    // 0.0 = flat/marsh → no echo, 1.0 = tall open mountain → full echo.
+    // Normalised against Open Mountain's heightScale of 80.
+    this._echoFactor = 0.4;
   }
 
-  setEnvironment(name) {
+  setEnvironment(name, heightScale = 30) {
     this._environment = name;
+    this._echoFactor = Math.min(1.0, heightScale / 80);
   }
 
   /** Must be called from a user gesture (click / pointer lock). */
@@ -102,16 +106,16 @@ export class AudioManager {
     tail.connect(tailFilter); tailFilter.connect(tailGain); tailGain.connect(this._masterGain);
     tail.start(t);
 
-    // 4. Environmental Echoes
-    const isMountain = this._environment === 'Open Mountain';
-    const echoConfig = isMountain 
-      ? [ 
-          { d: 0.85, g: 0.35, f: 600, dur: 2.2 } 
-        ] // Single long "rolling thunder" echo
-      : [ 
-          { d: 0.25, g: 0.15, f: 800, dur: 0.3 }, 
-          { d: 0.55, g: 0.05, f: 400, dur: 0.3 } 
-        ]; // Forest dampening
+    // 4. Environmental Echoes — scaled by terrain height.
+    // echoFactor >= 0.5 (heightScale ~40+): open mountain-style rolling echo,
+    // gain and duration proportional to height so Winter Highlands (0.875) is
+    // slightly quieter/shorter than Open Mountain (1.0).
+    // echoFactor < 0.5: forested/flat dampened echoes.
+    const ef = this._echoFactor;
+    const echoConfig = ef >= 0.5
+      ? [ { d: 0.85, g: 0.35 * ef, f: 600, dur: 2.2 * ef } ]
+      : [ { d: 0.25, g: 0.15,      f: 800, dur: 0.3 },
+          { d: 0.55, g: 0.05,      f: 400, dur: 0.3 } ];
 
     echoConfig.forEach(cfg => {
       const et = t + cfg.d;
@@ -153,15 +157,11 @@ export class AudioManager {
     sub.connect(subGain); subGain.connect(this._masterGain);
     sub.start(t); sub.stop(t + 0.35);
 
-    // 3. Environmental Echoes
-    const isMountain = this._environment === 'Open Mountain';
-    const echoConfig = isMountain
-      ? [ 
-          { d: 0.65, g: 0.15, f: 500, dur: 0.6 } 
-        ] // Quieter, single shotgun echo
-      : [ 
-          { d: 0.3, g: 0.12, f: 400, dur: 0.4 } 
-        ]; // Forest thud
+    // 3. Environmental Echoes — same height-based scaling as rifle.
+    const ef = this._echoFactor;
+    const echoConfig = ef >= 0.5
+      ? [ { d: 0.65, g: 0.15 * ef, f: 500, dur: 0.6 * ef } ]
+      : [ { d: 0.3,  g: 0.12,      f: 400, dur: 0.4 } ];
 
     echoConfig.forEach(cfg => {
       const et = t + cfg.d;
@@ -259,21 +259,127 @@ export class AudioManager {
     });
   }
 
-  playElkBugle() {
+  /**
+   * Realistic elk bugle — 5 synthesis layers:
+   *   1. Chest resonance (constant low sawtooth)
+   *   2. Bugle body (sawtooth sweep low→high→mid, rich harmonics)
+   *   3. High squeal harmonic (sine at ~2.5–3× peak during peak phase)
+   *   4. Breath noise (bandpass noise throughout)
+   *   5. Post-bugle chuckles (3–5 short grunts)
+   *
+   * @param {number} distToPlayer  metres from elk to player camera
+   */
+  /**
+   * @param {number} distToPlayer  metres from elk to player camera
+   * @param {number} pan           stereo position: -1 = hard left, 0 = centre, +1 = hard right
+   */
+  playElkBugle(distToPlayer = 0, pan = 0) {
     if (!this._initialized) return;
-    const t = this._ctx.currentTime;
-    const osc = this._ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(400, t);
-    osc.frequency.linearRampToValueAtTime(1200, t + 0.8);
-    osc.frequency.linearRampToValueAtTime(800, t + 2.0);
-    const eg = this._ctx.createGain();
-    eg.gain.setValueAtTime(0, t);
-    eg.gain.linearRampToValueAtTime(0.55, t + 0.1);
-    eg.gain.linearRampToValueAtTime(0.45, t + 1.5);
-    eg.gain.exponentialRampToValueAtTime(0.001, t + 2.2);
-    osc.connect(eg); eg.connect(this._masterGain);
-    osc.start(t); osc.stop(t + 2.3);
+
+    // Distance-based gain with exponential falloff:
+    //   ≤ 60 m  → 1.0  (full volume)
+    //   100 m   → ~0.49 (50%)
+    //   200 m   → ~0.08 (barely audible)
+    const distGain = distToPlayer <= 60
+      ? 1.0
+      : Math.exp(-0.018 * (distToPlayer - 60));
+    if (distGain < 0.02) return;
+
+    const t  = this._ctx.currentTime;
+    const pm = 0.85 + Math.random() * 0.3;
+    const bd = 1.8  + Math.random() * 0.7;
+    const cc = 3    + Math.floor(Math.random() * 3);
+    const v  = distGain;
+
+    const baseFreq = 180 * pm;
+    const peakFreq = 680 * pm;
+
+    // All layers route through this panner before reaching master
+    const panner = this._ctx.createStereoPanner();
+    panner.pan.value = Math.max(-1, Math.min(1, pan));
+    panner.connect(this._masterGain);
+
+    // ── Layer 1: Chest resonance ──────────────────────────────────────
+    const chest = this._ctx.createOscillator();
+    chest.type = 'sawtooth';
+    chest.frequency.value = 120 * pm;
+    const chestLP = this._ctx.createBiquadFilter();
+    chestLP.type = 'lowpass'; chestLP.frequency.value = 280;
+    const chestG = this._ctx.createGain();
+    chestG.gain.setValueAtTime(0.15 * v, t);
+    chestG.gain.setValueAtTime(0.12 * v, t + bd * 0.8);
+    chestG.gain.exponentialRampToValueAtTime(0.001, t + bd);
+    chest.connect(chestLP); chestLP.connect(chestG); chestG.connect(panner);
+    chest.start(t); chest.stop(t + bd + 0.05);
+
+    // ── Layer 2: Bugle body — fast rise, hold, fall ───────────────────
+    const bugle = this._ctx.createOscillator();
+    bugle.type = 'sawtooth';
+    bugle.frequency.setValueAtTime(baseFreq, t);
+    bugle.frequency.exponentialRampToValueAtTime(peakFreq, t + bd * 0.35);
+    bugle.frequency.setValueAtTime(peakFreq, t + bd * 0.55);
+    bugle.frequency.exponentialRampToValueAtTime(baseFreq * 1.3, t + bd);
+
+    const bugleLP = this._ctx.createBiquadFilter();
+    bugleLP.type = 'lowpass'; bugleLP.Q.value = 1.5;
+    bugleLP.frequency.setValueAtTime(baseFreq * 4, t);
+    bugleLP.frequency.exponentialRampToValueAtTime(peakFreq * 4, t + bd * 0.35);
+    bugleLP.frequency.setValueAtTime(peakFreq * 4, t + bd * 0.55);
+    bugleLP.frequency.exponentialRampToValueAtTime(baseFreq * 5, t + bd);
+
+    const bugleG = this._ctx.createGain();
+    bugleG.gain.setValueAtTime(0, t);
+    bugleG.gain.linearRampToValueAtTime(0.4 * v, t + 0.08);
+    bugleG.gain.setValueAtTime(0.35 * v, t + bd * 0.7);
+    bugleG.gain.exponentialRampToValueAtTime(0.001, t + bd);
+    bugle.connect(bugleLP); bugleLP.connect(bugleG); bugleG.connect(panner);
+    bugle.start(t); bugle.stop(t + bd + 0.05);
+
+    // ── Layer 3: High squeal harmonic (peak phase only) ───────────────
+    const sqS = t + bd * 0.28;
+    const sqE = t + bd * 0.75;
+    const squeal = this._ctx.createOscillator();
+    squeal.type = 'sine';
+    squeal.frequency.setValueAtTime(peakFreq * 2.4, sqS);
+    squeal.frequency.linearRampToValueAtTime(peakFreq * 3.0, sqS + (sqE - sqS) * 0.4);
+    squeal.frequency.exponentialRampToValueAtTime(peakFreq * 1.8, sqE);
+
+    const squealBP = this._ctx.createBiquadFilter();
+    squealBP.type = 'bandpass'; squealBP.frequency.value = peakFreq * 2.5; squealBP.Q.value = 3;
+
+    const squealG = this._ctx.createGain();
+    squealG.gain.setValueAtTime(0, sqS);
+    squealG.gain.linearRampToValueAtTime(0.18 * v, sqS + 0.1);
+    squealG.gain.setValueAtTime(0.16 * v, sqE - 0.12);
+    squealG.gain.exponentialRampToValueAtTime(0.001, sqE);
+    squeal.connect(squealBP); squealBP.connect(squealG); squealG.connect(panner);
+    squeal.start(sqS); squeal.stop(sqE + 0.05);
+
+    // ── Layer 4: Breath noise ─────────────────────────────────────────
+    const breath = this._ctx.createBufferSource();
+    breath.buffer = this._noiseBuffer(bd + 0.1);
+    const breathBP = this._ctx.createBiquadFilter();
+    breathBP.type = 'bandpass'; breathBP.frequency.value = 600; breathBP.Q.value = 1.5;
+    const breathG = this._ctx.createGain();
+    breathG.gain.setValueAtTime(0.07 * v, t);
+    breathG.gain.setValueAtTime(0.05 * v, t + bd * 0.8);
+    breathG.gain.exponentialRampToValueAtTime(0.001, t + bd);
+    breath.connect(breathBP); breathBP.connect(breathG); breathG.connect(panner);
+    breath.start(t); breath.stop(t + bd + 0.15);
+
+    // ── Layer 5: Post-bugle chuckles ──────────────────────────────────
+    for (let i = 0; i < cc; i++) {
+      const ct = t + bd + 0.12 + i * (0.16 + Math.random() * 0.08);
+      const chuck = this._ctx.createBufferSource();
+      chuck.buffer = this._noiseBuffer(0.13);
+      const chuckLP = this._ctx.createBiquadFilter();
+      chuckLP.type = 'lowpass'; chuckLP.frequency.value = 280 + Math.random() * 120;
+      const chuckG = this._ctx.createGain();
+      chuckG.gain.setValueAtTime(0.18 * v, ct);
+      chuckG.gain.exponentialRampToValueAtTime(0.001, ct + 0.11);
+      chuck.connect(chuckLP); chuckLP.connect(chuckG); chuckG.connect(panner);
+      chuck.start(ct); chuck.stop(ct + 0.15);
+    }
   }
 
   playBearGrowl() {

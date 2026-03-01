@@ -73,74 +73,83 @@ export class TreeSystem {
     trunkGeo.translate(0, 3.0, 0); 
     woodGeos.push(trunkGeo);
 
-    // Branches - thicker and more substantial
-    const branchRings = 14;
-    const branchesPerRing = 6;
+    // Branches — Noble Fir profile: 12 rings from 0.8 m to 5.4 m.
+    // Nearly horizontal at base, angling upward near crown.
+    // Strong taper: base branches ~2.2 m, crown branches ~0.15 m.
+    const branchRings = 12;
     for (let r = 0; r < branchRings; r++) {
-      const height = 1.8 + (r / branchRings) * 4.0;
-      const ringScale = 1.0 - (r / branchRings); 
-      
-      for (let b = 0; b < branchesPerRing; b++) {
-        const angle = (b / branchesPerRing) * Math.PI * 2 + (r * 0.7);
-        const length = (2.0 + Math.random() * 0.5) * ringScale;
-        
-        // Thicker branches (smaller trunks)
-        const branchGeo = new THREE.CylinderGeometry(0.02, 0.08, length, 5);
-        branchGeo.rotateX(Math.PI * 0.55); 
-        branchGeo.translate(0, length * 0.5, 0); 
+      const rf        = r / (branchRings - 1);
+      const height    = 1.8 + rf * 3.6;           // 1.8 m → 5.4 m (bare lower trunk)
+      const ringScale = 1.0 - rf * 0.93;          // 1.0 at base → 0.07 near crown
+      // Lower rings: 6 branches; upper third: 4, then 3
+      const count     = rf < 0.55 ? 6 : rf < 0.8 ? 4 : 3;
+      // Noble Fir: base branches nearly horizontal (0.48π ≈ 86°), upper branches uptilted (0.30π ≈ 54°)
+      const branchAngle = Math.PI * (0.48 - rf * 0.18);
+
+      for (let b = 0; b < count; b++) {
+        const angle  = (b / count) * Math.PI * 2 + (r * 0.61);
+        const length = (2.2 + Math.random() * 0.4) * ringScale;
+
+        const branchGeo = new THREE.CylinderGeometry(0.004, 0.022, length, 4);
+        branchGeo.rotateX(branchAngle);
+        branchGeo.translate(0, length * 0.5, 0);
         branchGeo.rotateY(angle);
         branchGeo.translate(0, height, 0);
         woodGeos.push(branchGeo);
       }
     }
+
+    // Tip spike — single narrow leader at the very top
+    const tipGeo = new THREE.CylinderGeometry(0, 0.06, 0.8, 5);
+    tipGeo.translate(0, 5.4 + 0.4, 0); // sits just above the last branch ring
+    woodGeos.push(tipGeo);
+
     const woodGeo = BufferGeometryUtils.mergeGeometries(woodGeos);
-    const woodMat = new THREE.MeshLambertMaterial({ 
+    const woodMat = new THREE.MeshLambertMaterial({
       map: this.barkTexture,
       color: 0xffffff
     });
 
-    // 2. Create Needle Clump Geometry
+    // 2. Create Needle Clump Geometry — mirrors branch ring layout exactly
     const foliageGeos = [];
     for (let r = 0; r < branchRings; r++) {
-      const height = 1.8 + (r / branchRings) * 4.0;
-      const ringScale = 1.0 - (r / branchRings);
-      
-      for (let b = 0; b < branchesPerRing; b++) {
-        const angle = (b / branchesPerRing) * Math.PI * 2 + (r * 0.7);
-        const length = (2.0 + Math.random() * 0.5) * ringScale;
-        
-        const clumpsPerBranch = 3;
+      const rf          = r / (branchRings - 1);
+      const height      = 1.8 + rf * 3.6;
+      const ringScale   = 1.0 - rf * 0.93;
+      const count       = rf < 0.55 ? 6 : rf < 0.8 ? 4 : 3;
+      const branchAngle = Math.PI * (0.48 - rf * 0.18);
+
+      for (let b = 0; b < count; b++) {
+        const angle  = (b / count) * Math.PI * 2 + (r * 0.61);
+        const length = (2.2 + Math.random() * 0.4) * ringScale;
+
+        const clumpsPerBranch = 5;
         for (let c = 0; c < clumpsPerBranch; c++) {
-          const t = (c + 1) / clumpsPerBranch;
-          const needleSize = (0.9 + Math.random() * 0.3) * ringScale;
+          if (Math.random() < 0.1) continue; // skip ~10% of clumps
+          const t          = (c + 1) / clumpsPerBranch;
+          const needleSize = (0.5 + Math.random() * 0.18) * ringScale;
           const p1 = new THREE.PlaneGeometry(needleSize, needleSize);
           const p2 = p1.clone().rotateY(Math.PI * 0.5);
           const p3 = p1.clone().rotateX(Math.PI * 0.5);
           const clump = BufferGeometryUtils.mergeGeometries([p1, p2, p3]);
-          
+
           const dist = length * t;
-          const bx = Math.sin(angle) * dist * Math.sin(Math.PI * 0.55);
-          const bz = Math.cos(angle) * dist * Math.sin(Math.PI * 0.55);
-          const by = height + Math.cos(Math.PI * 0.55) * dist;
-          
+          const bx = Math.sin(angle) * dist * Math.sin(branchAngle);
+          const bz = Math.cos(angle) * dist * Math.sin(branchAngle);
+          const by = height + Math.cos(branchAngle) * dist;
+
           clump.translate(bx, by, bz);
           foliageGeos.push(clump);
         }
       }
     }
-    // Top spike
-    for (let i = 0; i < 4; i++) {
-        const topP = new THREE.CylinderGeometry(0, 0.4, 1.2, 4);
-        topP.rotateY((i / 4) * Math.PI);
-        topP.translate(0, 6.0, 0);
-        foliageGeos.push(topP);
-    }
 
     const foliageGeo = BufferGeometryUtils.mergeGeometries(foliageGeos);
-    const foliageMat = new THREE.MeshLambertMaterial({ 
+    // alphaTest-only (no transparent:true) keeps this in the opaque render pass,
+    // preventing needle planes from blocking transparent deciduous leaves behind them.
+    const foliageMat = new THREE.MeshLambertMaterial({
       map: this.coniferTexture,
       alphaTest: 0.2,
-      transparent: true,
       side: THREE.DoubleSide
     });
 
@@ -151,18 +160,21 @@ export class TreeSystem {
 
     const dummy = new THREE.Object3D();
     positions.forEach(({ x, z, h }, i) => {
-      const scale = 0.7 + Math.random() * 1.0;
+      // Bias toward taller trees; pow < 1 skews distribution high
+      const scaleH = 0.7 + Math.pow(Math.random(), 0.6) * 1.8; // 0.7–2.5, mostly tall
+      // Width is always a fraction of height — pines are never fatter than they are tall
+      const scaleW = scaleH * (0.36 + Math.random() * 0.14);   // 36–50% of height
       const rotY = Math.random() * Math.PI * 2;
-      
+
       dummy.position.set(x, h, z);
-      dummy.scale.set(scale, scale, scale);
+      dummy.scale.set(scaleW, scaleH, scaleW);
       dummy.rotation.set(0, rotY, 0);
       dummy.updateMatrix();
-      
+
       trunkMesh.setMatrixAt(i, dummy.matrix);
       canopyMesh.setMatrixAt(i, dummy.matrix);
 
-      this.treeData.push({ x, z, radius: COLLISION_RADIUS * scale });
+      this.treeData.push({ x, z, radius: COLLISION_RADIUS * scaleW });
     });
 
     trunkMesh.instanceMatrix.needsUpdate  = true;

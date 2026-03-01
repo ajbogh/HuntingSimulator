@@ -84,9 +84,9 @@ export class AnimalManager {
     }
   }
 
-  update(dt, playerPos, playerNoise, windDir, dayTime) {
+  update(dt, playerPos, playerNoise, windDir, dayTime, playerYaw = 0) {
     for (const animal of this.animals) {
-      animal.update(dt, playerPos, playerNoise, windDir, dayTime, this.animals);
+      animal.update(dt, playerPos, playerNoise, windDir, dayTime, this.animals, playerYaw);
       if (!animal.isDead && this.footprints) {
         this.footprints.emitIfMoved(animal);
       }

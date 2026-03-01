@@ -94,7 +94,7 @@ export class Game {
 
     // Audio
     this.audio = new AudioManager();
-    this.audio.setEnvironment(cfg.name);
+    this.audio.setEnvironment(cfg.name, cfg.heightScale);
 
     // HUD
     this.hud = new HUD(document.getElementById('hud'));
@@ -272,6 +272,7 @@ export class Game {
       this.player.noiseLevel,
       windDir,
       this._dayTime,
+      this.player.yaw,
     );
 
     this.footprints.update(dt, this.camera.position);

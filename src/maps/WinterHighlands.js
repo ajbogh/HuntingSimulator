@@ -1,8 +1,8 @@
 export const WinterHighlands = {
   name: 'Winter Highlands',
   seed: 420,
-  heightScale: 150,
-  noiseFreq: 0.003,
+  heightScale: 70,
+  noiseFreq: 3.0,
   ridgeEffect: true,
   octaves: 6,
   waterLevel: 0,
@@ -27,5 +27,6 @@ export const WinterHighlands = {
   },
 
   isWinter: true,
-  isRutting: true // Custom flag for the rutting behavior
+  isRutting: true, // Custom flag for the rutting behavior
+  buckRatio: 0.625, // 62.5% bucks — 25% fewer does than default 50/50
 };

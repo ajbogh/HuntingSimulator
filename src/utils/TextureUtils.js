@@ -68,7 +68,7 @@ export function createLeafTexture(color1 = '#4CAF50', color2 = '#2E7D32', isNeed
       const angle = (Math.random() - 0.5) * 0.4;
       const n = (noise.perlin2(x * 0.05, y * 0.05) + 1) * 0.5;
       const color = c1.clone().lerp(c2, n);
-      
+
       ctx.strokeStyle = `rgba(${Math.floor(color.r * 255)}, ${Math.floor(color.g * 255)}, ${Math.floor(color.b * 255)}, 0.8)`;
       ctx.lineWidth = 1.5;
       ctx.beginPath();

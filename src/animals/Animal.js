@@ -88,7 +88,7 @@ export class Animal {
   }
 
   /** Called every frame. */
-  update(dt, playerPos, playerNoiseLevel, windDir, dayTime, allAnimals) {
+  update(dt, playerPos, playerNoiseLevel, windDir, dayTime, allAnimals, playerYaw = 0) {
     if (this.isDead) return;
 
     // Needs
