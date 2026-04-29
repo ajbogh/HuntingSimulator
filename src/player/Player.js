@@ -10,10 +10,8 @@ const CROUCH_HEIGHT     = 0.9;
 const FOOTSTEP_INTERVAL = 0.55; // metres between footstep sounds
 
 // Mouse look tuning
-const SENS_NORMAL = 0.0015; // radians per raw pixel
-const SENS_AIM    = 0.0007; // reduced sensitivity while aiming
-const SMOOTH_NORMAL = 12;   // exponential smoothing speed — normal
-const SMOOTH_AIM    = 22;   // snappier when aiming (less lag for precise shots)
+const BASE_SENS      = 0.002;  // radians per raw pixel at 1.0 sensitivity
+const AIM_MULTIPLIER = 0.4;    // reduced sensitivity while aiming
 
 // Vertical look clamp (mirrors PointerLockControls math)
 const MAX_POLAR = Math.PI * 0.95;
@@ -22,18 +20,22 @@ const V_MAX =  Math.PI / 2 - MIN_POLAR; //  ≈ +81°
 const V_MIN =  Math.PI / 2 - MAX_POLAR; //  ≈ −81°
 
 export class Player {
-  constructor(camera, domElement, terrain, treeSystem, waterSystem, audioManager) {
+  constructor(camera, domElement, terrain, treeSystem, rockSystem, waterSystem, audioManager, sensitivity = 1.0, cabin = null) {
     this.camera      = camera;
     this.terrain     = terrain;
     this.treeSystem  = treeSystem;
+    this.rockSystem  = rockSystem;
     this.waterSystem = waterSystem;
     this.audio       = audioManager;
+    this.sensitivity = sensitivity;
+    this.cabin       = cabin;
 
     // State
     this.isSprinting = false;
     this.isCrouching = false;
     this.isFocused   = false;
     this.isAiming    = false;
+    this.isPrecisionMode = false;
     this.noiseLevel  = 0;
 
     // Movement
@@ -41,27 +43,45 @@ export class Player {
     this._lastPos = new THREE.Vector3();
     this._stepDist = 0;
 
+    // Rotation targets (for elasticity/smoothing)
+    this._targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._targetEuler.setFromQuaternion(this.camera.quaternion);
+
     // Position (shared with camera)
     this.position = camera.position;
 
-    // ── Smooth mouse look ──────────────────────────────────────────
-    // We disable PointerLockControls' built-in mouse look (pointerSpeed=0)
-    // and handle rotation ourselves with a per-frame exponential filter.
-    this._euler   = new THREE.Euler(0, 0, 0, 'YXZ');
-    this._rawDX   = 0; // raw pixel delta accumulated since last frame
-    this._rawDY   = 0;
-    this._smoothDX = 0; // smoothed delta (carries inertia between frames)
-    this._smoothDY = 0;
+    // ── Mouse Look State ──────────────────────────────────────────
+    // We maintain rotation in our Euler object and apply it to the camera.
+    this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._euler.setFromQuaternion(this.camera.quaternion);
 
     // ── PointerLockControls (lock/unlock management only) ──────────
+    // We disable PointerLockControls' built-in mouse look (pointerSpeed=0)
+    // and handle rotation ourselves for better control and raw input support.
     this.controls = new PointerLockControls(camera, domElement);
-    this.controls.pointerSpeed = 0; // disable built-in look; we apply it ourselves
+    this.controls.pointerSpeed = 0; 
 
-    // Collect raw mouse delta (do NOT let PointerLockControls touch rotation)
+    // Directly apply raw mouse deltas as they arrive
     this._onMouseMove = e => {
       if (!this.controls.isLocked) return;
-      this._rawDX += e.movementX;
-      this._rawDY += e.movementY;
+
+      const isPrecise = this.isAiming && (this._keys['ControlLeft'] || this._keys['ControlRight']);
+      const sensMultiplier = this.isAiming ? (this.sensitivity * AIM_MULTIPLIER) : this.sensitivity;
+      
+      // Precision multiplier only applies if zoomed AND holding Ctrl
+      const precisionMult = isPrecise ? 0.2 : 1.0;
+      const finalSens = BASE_SENS * sensMultiplier * precisionMult;
+
+      // Update the target rotation
+      this._targetEuler.y -= e.movementX * finalSens;
+      this._targetEuler.x -= e.movementY * finalSens;
+      this._targetEuler.x = clamp(this._targetEuler.x, V_MIN, V_MAX);
+      
+      // If NOT in precision mode, snap the actual euler immediately for raw 1:1 feel
+      if (!isPrecise) {
+        this._euler.copy(this._targetEuler);
+        this.camera.quaternion.setFromEuler(this._euler);
+      }
     };
     document.addEventListener('mousemove', this._onMouseMove);
 
@@ -73,13 +93,13 @@ export class Player {
     window.addEventListener('keydown', e => { 
       this._keys[e.code] = true;
       
-      // Handle toggle for crouch
+      // Handle toggle for crouch (Back on Ctrl)
       if (e.code === 'ControlLeft' || e.code === 'ControlRight') {
-        e.preventDefault(); // Block browser shortcuts like Ctrl+W if possible
+        e.preventDefault(); 
         this.isCrouching = !this.isCrouching;
       }
       
-      // Block common browser shortcuts that might interfere
+      // Block common browser shortcuts that might interfere with WASD
       if (e.ctrlKey && (e.code === 'KeyW' || e.code === 'KeyR' || e.code === 'KeyS' || e.code === 'KeyD')) {
         e.preventDefault();
       }
@@ -91,39 +111,57 @@ export class Player {
 
   _bindPointerLock(el) {
     el.addEventListener('click', () => {
-      if (!this.controls.isLocked) this.controls.lock();
+      if (!this.controls.isLocked) this.lock();
     });
   }
 
   get isLocked() { return this.controls.isLocked; }
-  lock()   { this.controls.lock();   }
-  unlock() { this.controls.unlock(); }
+  
+  lock() {
+    // Attempt to use unadjustedMovement (raw input) if supported.
+    // This is crucial for high-polling mice to avoid screen-edge 'sticking'.
+    const el = this.controls.domElement;
+    if (el.requestPointerLock) {
+      el.requestPointerLock({
+        unadjustedMovement: true,
+      }).catch(() => {
+        // Fallback for older browsers or if the flag is rejected
+        el.requestPointerLock();
+      });
+    } else {
+      this.controls.lock();
+    }
+  }
+
+  lock() { this.controls.lock(); }
+
+  /** Force a specific rotation (useful for spawning). */
+  setRotation(yaw, pitch = 0) {
+    this._euler.y = yaw;
+    this._euler.x = pitch;
+    this._euler.x = clamp(this._euler.x, V_MIN, V_MAX);
+    this._targetEuler.copy(this._euler);
+    this.camera.quaternion.setFromEuler(this._euler);
+  }
 
   update(dt) {
     if (!this.controls.isLocked) return;
 
+    // ── Mouse Look Elasticity (Precision Mode Only) ────────────────
+    const isPrecise = this.isAiming && (this._keys['ControlLeft'] || this._keys['ControlRight']);
+    
+    if (isPrecise) {
+      // Smoothly interpolate current euler toward target
+      const lerpSpeed = 12;
+      this._euler.x += (this._targetEuler.x - this._euler.x) * (1 - Math.exp(-lerpSpeed * dt));
+      this._euler.y += (this._targetEuler.y - this._euler.y) * (1 - Math.exp(-lerpSpeed * dt));
+      this.camera.quaternion.setFromEuler(this._euler);
+    }
+    // Note: Non-precise state is handled directly in _onMouseMove for zero latency.
+
     const keys = this._keys;
     this.isSprinting = keys['ShiftLeft']   || keys['ShiftRight'];
-    // isCrouching is now a toggle handled in _bindKeys
     this.isFocused   = keys['KeyF'];
-
-    // ── Smooth mouse look ──────────────────────────────────────────
-    const smoothSpeed = this.isAiming ? SMOOTH_AIM : SMOOTH_NORMAL;
-    const sens        = this.isAiming ? SENS_AIM   : SENS_NORMAL;
-
-    // Exponential low-pass: closes (rawD - smoothD) by smoothSpeed*dt each frame.
-    // At 60 fps (dt≈0.016): normal factor≈0.19 (light lag), aim factor≈0.30 (snappy).
-    const alpha = Math.min(1.0, smoothSpeed * dt);
-    this._smoothDX += (this._rawDX - this._smoothDX) * alpha;
-    this._smoothDY += (this._rawDY - this._smoothDY) * alpha;
-    this._rawDX = 0;
-    this._rawDY = 0;
-
-    this._euler.setFromQuaternion(this.camera.quaternion);
-    this._euler.y -= this._smoothDX * sens;
-    this._euler.x -= this._smoothDY * sens;
-    this._euler.x  = clamp(this._euler.x, V_MIN, V_MAX);
-    this.camera.quaternion.setFromEuler(this._euler);
 
     // ── WASD movement ──────────────────────────────────────────────
     const speed = this.isCrouching ? CROUCH_SPEED
@@ -153,13 +191,22 @@ export class Player {
     const half = this.terrain.size * 0.5 - 3;
     this.position.x = clamp(this.position.x, -half, half);
     this.position.z = clamp(this.position.z, -half, half);
-    this.treeSystem.resolveCollision(this.position);
+    
+    if (this.treeSystem) this.treeSystem.resolveCollision(this.position);
+    if (this.rockSystem) this.rockSystem.resolveCollision(this.position);
+    
+    let cabinH = -999;
+    if (this.cabin) {
+      const h = this.cabin.resolveCollision(this.position);
+      if (h !== null) cabinH = h;
+    }
+
     const eyeH = this.isCrouching ? CROUCH_HEIGHT : EYE_HEIGHT;
     const terrainH = this.terrain.getHeightAt(this.position.x, this.position.z);
     const waterH = this.waterSystem ? this.waterSystem.waterLevel : -999;
     
-    // Walk on top of water if terrain is below it
-    const groundH = Math.max(terrainH, waterH);
+    // Walk on top of water or cabin steps if higher than terrain
+    const groundH = Math.max(terrainH, waterH, cabinH);
     this.position.y = groundH + eyeH;
 
     // ── Noise level ────────────────────────────────────────────────
@@ -181,7 +228,9 @@ export class Player {
   get yaw() {
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
-    return Math.atan2(dir.x, dir.z);
+    // Use -dir.z so that looking North (-Z) results in 0 radians,
+    // which aligns with the MapUI and HUD compass conventions.
+    return Math.atan2(dir.x, -dir.z);
   }
 
   dispose() {

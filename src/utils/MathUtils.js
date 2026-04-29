@@ -73,3 +73,11 @@ export function inCone(origin, forward, point, halfAngleRad) {
 export function wrap(v, max) {
   return ((v % max) + max) % max;
 }
+
+/**
+ * Smoothly interpolates from angle a to b (radians).
+ */
+export function lerpAngle(a, b, t) {
+  const d = angleDiff(a, b);
+  return a + d * t;
+}

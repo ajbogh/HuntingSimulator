@@ -11,7 +11,7 @@ export class PlantSystem {
     this._build(mapConfig);
   }
 
-  _build({ seed, waterLevel, heightScale }) {
+  _build({ seed, waterLevel, heightScale, riverEffect }) {
     const half = this.terrain.size * 0.5 - 15;
     const patchCount = 40;
     const grassGeo = new THREE.PlaneGeometry(0.15, 0.5);
@@ -44,6 +44,73 @@ export class PlantSystem {
       }
       inst.instanceMatrix.needsUpdate = true;
       this.scene.add(inst);
+    }
+
+    // ── Cattails (at river edges, in water) ────────────────────────
+    if (riverEffect) {
+      const cattailCount = 500;
+      const stalkGeo = new THREE.CylinderGeometry(0.02, 0.02, 1.2, 5);
+      const stalkMat = new THREE.MeshLambertMaterial({ color: 0x2d5a27 });
+      const headGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.3, 5);
+      const headMat = new THREE.MeshLambertMaterial({ color: 0xa0785a }); // Lighter brown
+
+      const stalkInst = new THREE.InstancedMesh(stalkGeo, stalkMat, cattailCount);
+      const headInst = new THREE.InstancedMesh(headGeo, headMat, cattailCount);
+      const dummy = new THREE.Object3D();
+
+      let placed = 0;
+      let clusterAttempts = 0;
+      
+      // Spawn in clusters to look more natural
+      while (placed < cattailCount && clusterAttempts < 10000) {
+        clusterAttempts++;
+        const cx = randRange(-half, half);
+        const cz = randRange(-half, half);
+        const ch = this.terrain.getHeightAt(cx, cz);
+
+        // Find a spot just below water level (shallow water)
+        if (ch < waterLevel && ch > waterLevel - 1.0) {
+          const clusterSize = 5 + Math.floor(Math.random() * 15);
+          
+          for (let i = 0; i < clusterSize && placed < cattailCount; i++) {
+            const rx = cx + (Math.random() - 0.5) * 4;
+            const rz = cz + (Math.random() - 0.5) * 4;
+            const h = this.terrain.getHeightAt(rx, rz);
+
+            // Ensure individual stalk is also in shallow water
+            if (h < waterLevel && h > waterLevel - 1.5) {
+              const s = 1.0 + Math.random() * 0.5;
+              // Stalk: Mesh is 1.2m tall, centered at 0.
+              // We want the top to be well above waterLevel even if submerged 1m.
+              // So we offset it up.
+              const stalkY = h + 0.6 + 0.2; // Lifted slightly
+              dummy.position.set(rx, stalkY, rz);
+              dummy.rotation.y = Math.random() * Math.PI;
+              dummy.rotation.z = (Math.random() - 0.5) * 0.15;
+              dummy.scale.set(1, s, 1);
+              dummy.updateMatrix();
+              stalkInst.setMatrixAt(placed, dummy.matrix);
+
+              // Head (top of stalk)
+              dummy.position.y = stalkY + (0.5 * s);
+              dummy.scale.set(1.2, 1.2, 1.2);
+              dummy.updateMatrix();
+              headInst.setMatrixAt(placed, dummy.matrix);
+
+              placed++;
+            }
+          }
+        }
+      }
+      
+      if (placed > 0) {
+        stalkInst.count = placed;
+        headInst.count = placed;
+        stalkInst.instanceMatrix.needsUpdate = true;
+        headInst.instanceMatrix.needsUpdate = true;
+        this.scene.add(stalkInst);
+        this.scene.add(headInst);
+      }
     }
   }
 

@@ -7,8 +7,8 @@ const STATS = {
 };
 
 export class Moose extends Animal {
-  constructor(scene, terrain, trail, water, plants, audio, mapConfig) {
-    super(scene, terrain, trail, water, plants, audio, 'Moose', STATS);
+  constructor(scene, terrain, trail, water, plants, trees, rocks, audio, mapConfig) {
+    super(scene, terrain, trail, water, plants, trees, rocks, audio, 'Moose', STATS);
     this.mapConfig = mapConfig;
     this.boundingSphere.radius = 1.6;
     this._sphereYOffset = 1.4;

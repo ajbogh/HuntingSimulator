@@ -5,6 +5,7 @@ export class RockSystem {
   constructor(scene, terrain, mapConfig) {
     this.scene = scene;
     this.terrain = terrain;
+    this.rockData = []; // { x, z, radius }
     this._build(mapConfig);
   }
 
@@ -37,11 +38,33 @@ export class RockSystem {
       );
       dummy.updateMatrix();
       mesh.setMatrixAt(placed, dummy.matrix);
+      
+      // Rough collision radius based on average scale
+      const radius = (sx + sz) * 0.5 * 0.8; 
+      this.rockData.push({ x, z, radius });
+      
       placed++;
     }
 
     mesh.count = placed;
     mesh.instanceMatrix.needsUpdate = true;
     this.scene.add(mesh);
+  }
+
+  /**
+   * Push object out of rocks.
+   * Mutates pos.x and pos.z in place.
+   */
+  resolveCollision(pos) {
+    for (const rock of this.rockData) {
+      const dx = pos.x - rock.x;
+      const dz = pos.z - rock.z;
+      const dist = Math.sqrt(dx*dx + dz*dz);
+      if (dist < rock.radius && dist > 0.001) {
+        const push = rock.radius - dist;
+        pos.x += (dx / dist) * push;
+        pos.z += (dz / dist) * push;
+      }
+    }
   }
 }

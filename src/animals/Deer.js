@@ -8,8 +8,8 @@ const STATS = {
 };
 
 export class Deer extends Animal {
-  constructor(scene, terrain, trail, water, plants, audio, mapConfig) {
-    super(scene, terrain, trail, water, plants, audio, 'Deer', STATS);
+  constructor(scene, terrain, trail, water, plants, trees, rocks, audio, mapConfig) {
+    super(scene, terrain, trail, water, plants, trees, rocks, audio, 'Deer', STATS);
     this.mapConfig = mapConfig;
     this.isRutting = mapConfig?.isRutting || false;
     this.isBuck = Math.random() < (mapConfig?.buckRatio ?? 0.5);

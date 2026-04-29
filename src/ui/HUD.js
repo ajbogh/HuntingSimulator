@@ -1,10 +1,13 @@
+import { MapUI } from './MapUI.js';
+
 /**
  * HUD — HTML/CSS overlay.
  * Elements: crosshair, compass, wind, weapon panel, track log, day clock.
  */
 export class HUD {
-  constructor(container) {
+  constructor(container, terrain) {
     this.container = container || document.getElementById('hud');
+    this.terrain = terrain;
     this._trackMessages = [];
     this._build();
   }
@@ -62,12 +65,26 @@ export class HUD {
         display:flex;flex-direction:column-reverse;gap:4px;pointer-events:none;">
       </div>
 
-      <!-- Kill counter -->
-      <div id="hud-kills" style="
-        position:fixed;top:16px;left:22px;
-        background:rgba(0,0,0,0.45);border-radius:4px;padding:4px 10px;
-        font-family:monospace;font-size:13px;color:#e8b060;">
-        0 / 0 harvested
+      <!-- Stats container (top-left) -->
+      <div style="position:fixed;top:16px;left:22px;display:flex;flex-direction:column;gap:6px;">
+        <!-- Money counter -->
+        <div id="hud-money" style="
+          background:rgba(0,0,0,0.45);border-radius:4px;padding:4px 10px;
+          font-family:monospace;font-size:14px;color:#85bb65;border-left:3px solid #85bb65;">
+          $0
+        </div>
+        <!-- Kill counter -->
+        <div id="hud-kills" style="
+          background:rgba(0,0,0,0.45);border-radius:4px;padding:4px 10px;
+          font-family:monospace;font-size:13px;color:#e8b060;">
+          0 / 0 harvested
+        </div>
+        <!-- Inventory counter -->
+        <div id="hud-inventory" style="
+          background:rgba(0,0,0,0.45);border-radius:4px;padding:4px 10px;
+          font-family:monospace;font-size:12px;color:#c8d8e8;display:none;">
+          Bag: 0
+        </div>
       </div>
 
       <!-- Focus mode overlay -->
@@ -96,7 +113,12 @@ export class HUD {
     this._reloadFill = document.getElementById('hud-reload-fill');
     this._trackLog  = document.getElementById('hud-track-log');
     this._killsEl   = document.getElementById('hud-kills');
+    this._moneyEl   = document.getElementById('hud-money');
+    this._inventoryEl = document.getElementById('hud-inventory');
     this._focusEl   = document.getElementById('hud-focus');
+
+    // Map UI
+    this.map = new MapUI(this.container, this.terrain);
 
     // Wind state
     this._windAngle = 0;   // radians
@@ -116,12 +138,20 @@ export class HUD {
    * @param {number} dt
    * @param {boolean} focus
    */
-  update(yaw, weapon, dayTime, dt, focus = false) {
+  update(yaw, weapon, dayTime, dt, focus = false, playerPos = null) {
     this._drawCompass(yaw);
     this._updateWind(dt);
     this._updateTime(dayTime);
     this._updateWeapon(weapon);
     this._focusEl.style.display = focus ? 'block' : 'none';
+
+    if (this.map.visible && playerPos) {
+      this.map.update(playerPos, yaw);
+    }
+  }
+
+  toggleMap() {
+    this.map.toggle();
   }
 
   _drawCompass(yaw) {
@@ -239,6 +269,19 @@ export class HUD {
 
   setKills(killed, total) {
     this._killsEl.textContent = `${killed} / ${total} harvested`;
+  }
+
+  setMoney(amount) {
+    this._moneyEl.textContent = `$${Math.floor(amount)}`;
+  }
+
+  setInventory(count) {
+    if (count > 0) {
+      this._inventoryEl.style.display = 'block';
+      this._inventoryEl.textContent = `Bag: ${count} animal${count > 1 ? 's' : ''}`;
+    } else {
+      this._inventoryEl.style.display = 'none';
+    }
   }
 
   /**

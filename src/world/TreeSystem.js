@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Noise } from '../utils/Noise.js';
 import { randRange } from '../utils/MathUtils.js';
-import { createBarkTexture, createLeafTexture } from '../utils/TextureUtils.js';
+import { createBarkTexture, createLeafTexture, createCactusTexture } from '../utils/TextureUtils.js';
 
 const COLLISION_RADIUS = 1.0; // metres — player push-out
 
@@ -19,9 +19,11 @@ export class TreeSystem {
       this.barkTexture = createBarkTexture('#4d3b35', '#a0a0a0'); // Frosty bark
       this.coniferTexture = createLeafTexture('#1a301a', '#ffffff', true); // Snow on needles
       this.deciduousTexture = createLeafTexture('#3a3a3a', '#ffffff', false); // Bare/snowy branches
+    } else if (this.mapConfig.isDesert) {
+      this.cactusTexture = createCactusTexture();
     } else {
       this.barkTexture = createBarkTexture();
-      this.coniferTexture = createLeafTexture('#1a3a1a', '#2a5a2a', true);
+      this.coniferTexture = createLeafTexture('#2d5a2d', '#3d8a3d', true);
       this.deciduousTexture = createLeafTexture('#3a6a1a', '#4a7a2a', false);
     }
     
@@ -29,12 +31,14 @@ export class TreeSystem {
   }
 
   _build() {
-    const { treeCount, treeTypes, seed, waterLevel, heightScale } = this.mapConfig;
+    const { treeCount, treeTypes, seed, waterLevel } = this.mapConfig;
     const rng = new Noise(seed + 1);
+    
+    const cactusCount = treeTypes.includes('cactus') ? treeCount : 0;
     const coniferCount = treeTypes.includes('deciduous')
-      ? Math.floor(treeCount * 0.6)
-      : treeCount;
-    const deciduousCount = treeCount - coniferCount;
+      ? Math.floor((treeCount - cactusCount) * 0.6)
+      : (treeCount - cactusCount);
+    const deciduousCount = treeCount - cactusCount - coniferCount;
 
     const placed = [];
     const attempts = treeCount * 20;
@@ -58,10 +62,85 @@ export class TreeSystem {
       this._buildConifers(placed.slice(0, cnt));
     }
     // Build deciduous with remaining positions
-    if (deciduousCount > 0 && placed.length > coniferCount) {
-      const rest = placed.slice(coniferCount, coniferCount + deciduousCount);
+    if (deciduousCount > 0 && placed.length > coniferCount + cactusCount) {
+      const rest = placed.slice(coniferCount + cactusCount, coniferCount + cactusCount + deciduousCount);
       if (rest.length > 0) this._buildDeciduous(rest);
     }
+    
+    // Build cactuses
+    if (cactusCount > 0 && placed.length > 0) {
+      const cnt = Math.min(cactusCount, placed.length);
+      this._buildCactuses(placed.slice(0, cnt));
+    }
+  }
+
+  _buildCactuses(positions) {
+    const cactusGeos = [];
+    
+    // Main Trunk (Saguaro style)
+    const trunkGeo = new THREE.CylinderGeometry(0.2, 0.25, 4.0, 8);
+    trunkGeo.translate(0, 2.0, 0);
+    cactusGeos.push(trunkGeo);
+
+    // Arms
+    const numArms = 1 + Math.floor(Math.random() * 3);
+    for (let i = 0; i < numArms; i++) {
+        const armHeight = 1.0 + Math.random() * 1.5;
+        const side = Math.random() > 0.5 ? 1 : -1;
+        const angle = Math.random() * Math.PI * 2;
+        
+        // Elbow
+        const elbowGeo = new THREE.CylinderGeometry(0.15, 0.15, 0.8, 6);
+        elbowGeo.rotateZ(Math.PI * 0.5 * side);
+        elbowGeo.translate(0.4 * side, armHeight, 0);
+        elbowGeo.rotateY(angle);
+        cactusGeos.push(elbowGeo);
+        
+        // Upright part of arm
+        const upArmGeo = new THREE.CylinderGeometry(0.15, 0.15, 1.5, 6);
+        upArmGeo.translate(0.8 * side, armHeight + 0.7, 0);
+        upArmGeo.rotateY(angle);
+        cactusGeos.push(upArmGeo);
+        
+        // Cap
+        const capGeo = new THREE.SphereGeometry(0.15, 6, 6);
+        capGeo.translate(0.8 * side, armHeight + 1.45, 0);
+        capGeo.rotateY(angle);
+        cactusGeos.push(capGeo);
+    }
+    
+    // Top cap
+    const topCapGeo = new THREE.SphereGeometry(0.2, 8, 8);
+    topCapGeo.translate(0, 4, 0);
+    cactusGeos.push(topCapGeo);
+
+    const mergedGeo = BufferGeometryUtils.mergeGeometries(cactusGeos);
+    const material = new THREE.MeshLambertMaterial({
+        map: this.cactusTexture,
+        color: 0xffffff
+    });
+
+    const mesh = new THREE.InstancedMesh(mergedGeo, material, positions.length);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+
+    const dummy = new THREE.Object3D();
+    positions.forEach(({ x, z, h }, i) => {
+        const scale = 0.6 + Math.random() * 0.8;
+        const rotY = Math.random() * Math.PI * 2;
+        
+        dummy.position.set(x, h, z);
+        dummy.scale.set(scale, scale, scale);
+        dummy.rotation.set(0, rotY, 0);
+        dummy.updateMatrix();
+        
+        mesh.setMatrixAt(i, dummy.matrix);
+        this.treeData.push({ x, z, radius: COLLISION_RADIUS * 0.6 * scale });
+    });
+
+    mesh.instanceMatrix.needsUpdate = true;
+    this.scene.add(mesh);
+    this._meshes.push(mesh);
   }
 
   _buildConifers(positions) {

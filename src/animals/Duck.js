@@ -17,8 +17,8 @@ const STATS = {
 };
 
 export class Duck extends Animal {
-  constructor(scene, terrain, trail, water, plants, audio, mapConfig) {
-    super(scene, terrain, trail, water, plants, audio, 'Duck', STATS);
+  constructor(scene, terrain, trail, water, plants, trees, rocks, audio, mapConfig) {
+    super(scene, terrain, trail, water, plants, trees, rocks, audio, 'Duck', STATS);
     this.mapConfig = mapConfig;
     this.state = DUCK_STATE.FLYING_IN;
     this.flySpeed = 12;

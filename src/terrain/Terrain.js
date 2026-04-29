@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Noise } from '../utils/Noise.js';
 import { bilinear } from '../utils/MathUtils.js';
+import { Desert } from './Desert.js';
 
 const SEGMENTS = 255; // 256×256 vertices
 const SIZE = 500;     // world units
@@ -41,13 +42,25 @@ export class Terrain {
         
         h *= heightScale;
 
+        if (this.mapConfig.isDesert) {
+          h = Desert.shape(h, heightScale);
+        }
+
         // River carving
         if (this.mapConfig.riverEffect) {
           const worldX = (ix / (N - 1) - 0.5) * SIZE;
           const worldZ = (iz / (N - 1) - 0.5) * SIZE;
           
           // Use noise to create a winding river path across the map
-          const riverPath = riverNoise.perlin2(worldX * 0.003, worldZ * 0.003) * 150;
+          let riverPath = riverNoise.perlin2(worldX * 0.003, worldZ * 0.003) * 150;
+          
+          // Push river away from origin (the cabin) to create a bend.
+          // This ensures the cabin at (0,0) and the player spawn at (6,12) are on dry ground.
+          const pushDist = 40; 
+          const pushZRange = 120;
+          const push = pushDist * Math.exp(-(worldZ * worldZ) / (pushZRange * pushZRange));
+          riverPath += push;
+
           const distToRiver = Math.abs(worldX - riverPath);
           
           if (distToRiver < 40) {
@@ -80,10 +93,20 @@ export class Terrain {
 
     for (let i = 0; i < pos.count; i++) {
       const h = hm[i];
+      const ix = i % N;
+      const iz = Math.floor(i / N);
       pos.setY(i, h);
+      
       let c;
       if (this.mapConfig.isWinter) {
         c = this._winterVertexColor(h);
+      } else if (this.mapConfig.isDesert) {
+        // Calculate approximate local slope for cliff coloring
+        const h0 = h;
+        const hx = ix < N - 1 ? hm[i + 1] : h;
+        const hz = iz < N - 1 ? hm[i + N] : h;
+        const slope = Math.sqrt(Math.pow(hx - h0, 2) + Math.pow(hz - h0, 2));
+        c = Desert.getColor(h, slope, heightScale, noise);
       } else {
         c = this._vertexColor(h, snowMin, rockMin, grassMin, waterLevel);
       }
@@ -147,16 +170,16 @@ export class Terrain {
       return { r: 0.45 + t*0.1, g: 0.42 + t*0.06, b: 0.38 + t*0.02 };
     }
     if (h >= grassMin) {
-      // grass — green
+      // grass — green (brightened)
       const t = (h - grassMin) / (rockMin - grassMin);
       return {
-        r: 0.22 + t*0.18,
-        g: 0.42 + t*0.08,
-        b: 0.12 + t*0.05,
+        r: 0.32 + t*0.18,
+        g: 0.52 + t*0.08,
+        b: 0.22 + t*0.05,
       };
     }
-    // dirt/mud near water — brown
-    return { r: 0.38, g: 0.30, b: 0.18 };
+    // dirt/mud near water — brown (brightened)
+    return { r: 0.48, g: 0.40, b: 0.28 };
   }
 
   /**

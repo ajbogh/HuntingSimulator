@@ -4,17 +4,34 @@ import { Bear   } from './Bear.js';
 import { Rabbit } from './Rabbit.js';
 import { Moose  } from './Moose.js';
 import { Duck   } from './Duck.js';
+import { Antelope } from './Antelope.js';
+import { Cougar } from './Cougar.js';
+import { Coyote } from './Coyote.js';
+import { Roadrunner } from './Roadrunner.js';
 import { randRange } from '../utils/MathUtils.js';
 
-const CONSTRUCTORS = { deer: Deer, elk: Elk, bear: Bear, rabbit: Rabbit, moose: Moose, duck: Duck };
+const CONSTRUCTORS = { 
+  deer: Deer, 
+  elk: Elk, 
+  bear: Bear, 
+  rabbit: Rabbit, 
+  moose: Moose, 
+  duck: Duck,
+  antelope: Antelope,
+  cougar: Cougar,
+  coyote: Coyote,
+  roadrunner: Roadrunner
+};
 
 export class AnimalManager {
-  constructor(scene, terrain, trailSystem, waterSystem, plantSystem, audio, footprintSystem, scatSystem) {
+  constructor(scene, terrain, trailSystem, waterSystem, plantSystem, treeSystem, rockSystem, audio, footprintSystem, scatSystem) {
     this.scene    = scene;
     this.terrain  = terrain;
     this.trail    = trailSystem;
     this.water    = waterSystem;
     this.plants   = plantSystem;
+    this.trees    = treeSystem;
+    this.rocks    = rockSystem;
     this.audio    = audio;
     this.footprints = footprintSystem;
     this.scat       = scatSystem;
@@ -34,7 +51,7 @@ export class AnimalManager {
 
       for (let i = 0; i < count; i++) {
         const animal = new Ctor(
-          this.scene, this.terrain, this.trail, this.water, this.plants, this.audio,
+          this.scene, this.terrain, this.trail, this.water, this.plants, this.trees, this.rocks, this.audio,
           mapConfig
         );
 

@@ -312,36 +312,42 @@ export class AudioManager {
     chest.connect(chestLP); chestLP.connect(chestG); chestG.connect(panner);
     chest.start(t); chest.stop(t + bd + 0.05);
 
-    // ── Layer 2: Bugle body — fast rise, hold, fall ───────────────────
+    // ── Layer 2: Bugle body — fast rise, long hold, abrupt break ──────
     const bugle = this._ctx.createOscillator();
     bugle.type = 'sawtooth';
     bugle.frequency.setValueAtTime(baseFreq, t);
-    bugle.frequency.exponentialRampToValueAtTime(peakFreq, t + bd * 0.35);
-    bugle.frequency.setValueAtTime(peakFreq, t + bd * 0.55);
-    bugle.frequency.exponentialRampToValueAtTime(baseFreq * 1.3, t + bd);
+    // Faster rise to peak
+    bugle.frequency.exponentialRampToValueAtTime(peakFreq, t + bd * 0.2);
+    // Hold peak much longer (until ~85% of duration)
+    bugle.frequency.setValueAtTime(peakFreq, t + bd * 0.82);
+    // Abrupt drop/break at the very end
+    bugle.frequency.exponentialRampToValueAtTime(baseFreq * 1.2, t + bd);
 
     const bugleLP = this._ctx.createBiquadFilter();
     bugleLP.type = 'lowpass'; bugleLP.Q.value = 1.5;
     bugleLP.frequency.setValueAtTime(baseFreq * 4, t);
-    bugleLP.frequency.exponentialRampToValueAtTime(peakFreq * 4, t + bd * 0.35);
-    bugleLP.frequency.setValueAtTime(peakFreq * 4, t + bd * 0.55);
+    bugleLP.frequency.exponentialRampToValueAtTime(peakFreq * 4, t + bd * 0.2);
+    bugleLP.frequency.setValueAtTime(peakFreq * 4, t + bd * 0.82);
     bugleLP.frequency.exponentialRampToValueAtTime(baseFreq * 5, t + bd);
 
     const bugleG = this._ctx.createGain();
     bugleG.gain.setValueAtTime(0, t);
     bugleG.gain.linearRampToValueAtTime(0.4 * v, t + 0.08);
-    bugleG.gain.setValueAtTime(0.35 * v, t + bd * 0.7);
+    // Maintain volume throughout the peak
+    bugleG.gain.setValueAtTime(0.38 * v, t + bd * 0.82);
+    // Sharper cutoff
     bugleG.gain.exponentialRampToValueAtTime(0.001, t + bd);
     bugle.connect(bugleLP); bugleLP.connect(bugleG); bugleG.connect(panner);
     bugle.start(t); bugle.stop(t + bd + 0.05);
 
     // ── Layer 3: High squeal harmonic (peak phase only) ───────────────
-    const sqS = t + bd * 0.28;
-    const sqE = t + bd * 0.75;
+    const sqS = t + bd * 0.15;
+    const sqE = t + bd * 0.85;
     const squeal = this._ctx.createOscillator();
     squeal.type = 'sine';
     squeal.frequency.setValueAtTime(peakFreq * 2.4, sqS);
     squeal.frequency.linearRampToValueAtTime(peakFreq * 3.0, sqS + (sqE - sqS) * 0.4);
+    squeal.frequency.setValueAtTime(peakFreq * 3.0, sqE - 0.1);
     squeal.frequency.exponentialRampToValueAtTime(peakFreq * 1.8, sqE);
 
     const squealBP = this._ctx.createBiquadFilter();
@@ -350,7 +356,7 @@ export class AudioManager {
     const squealG = this._ctx.createGain();
     squealG.gain.setValueAtTime(0, sqS);
     squealG.gain.linearRampToValueAtTime(0.18 * v, sqS + 0.1);
-    squealG.gain.setValueAtTime(0.16 * v, sqE - 0.12);
+    squealG.gain.setValueAtTime(0.16 * v, sqE - 0.1);
     squealG.gain.exponentialRampToValueAtTime(0.001, sqE);
     squeal.connect(squealBP); squealBP.connect(squealG); squealG.connect(panner);
     squeal.start(sqS); squeal.stop(sqE + 0.05);
@@ -362,23 +368,40 @@ export class AudioManager {
     breathBP.type = 'bandpass'; breathBP.frequency.value = 600; breathBP.Q.value = 1.5;
     const breathG = this._ctx.createGain();
     breathG.gain.setValueAtTime(0.07 * v, t);
-    breathG.gain.setValueAtTime(0.05 * v, t + bd * 0.8);
+    breathG.gain.setValueAtTime(0.05 * v, t + bd * 0.82);
     breathG.gain.exponentialRampToValueAtTime(0.001, t + bd);
     breath.connect(breathBP); breathBP.connect(breathG); breathG.connect(panner);
     breath.start(t); breath.stop(t + bd + 0.15);
 
-    // ── Layer 5: Post-bugle chuckles ──────────────────────────────────
+    // ── Layer 5: Post-bugle chuckles (tonal grunts) ───────────────────
     for (let i = 0; i < cc; i++) {
-      const ct = t + bd + 0.12 + i * (0.16 + Math.random() * 0.08);
-      const chuck = this._ctx.createBufferSource();
-      chuck.buffer = this._noiseBuffer(0.13);
-      const chuckLP = this._ctx.createBiquadFilter();
-      chuckLP.type = 'lowpass'; chuckLP.frequency.value = 280 + Math.random() * 120;
+      // Fixed 500ms interval
+      const ct = t + bd + 0.05 + i * 0.50;
+      const dur = 0.15;
+
+      // Noise component
+      const chuckN = this._ctx.createBufferSource();
+      chuckN.buffer = this._noiseBuffer(dur);
+      const chuckNLP = this._ctx.createBiquadFilter();
+      chuckNLP.type = 'lowpass'; chuckNLP.frequency.value = 550; // Slightly higher noise cutoff
+
+      // Tonal component (the "uph") - Higher pitch
+      const chuckT = this._ctx.createOscillator();
+      chuckT.type = 'sawtooth';
+      chuckT.frequency.setValueAtTime(120 * pm, ct);
+      chuckT.frequency.exponentialRampToValueAtTime(85 * pm, ct + dur);
+
       const chuckG = this._ctx.createGain();
-      chuckG.gain.setValueAtTime(0.18 * v, ct);
-      chuckG.gain.exponentialRampToValueAtTime(0.001, ct + 0.11);
-      chuck.connect(chuckLP); chuckLP.connect(chuckG); chuckG.connect(panner);
-      chuck.start(ct); chuck.stop(ct + 0.15);
+      chuckG.gain.setValueAtTime(0, ct);
+      chuckG.gain.linearRampToValueAtTime(0.55 * v, ct + 0.03);
+      chuckG.gain.exponentialRampToValueAtTime(0.001, ct + dur);
+
+      chuckN.connect(chuckNLP); chuckNLP.connect(chuckG);
+      chuckT.connect(chuckG);
+      chuckG.connect(panner);
+
+      chuckN.start(ct); chuckN.stop(ct + dur + 0.05);
+      chuckT.start(ct); chuckT.stop(ct + dur + 0.05);
     }
   }
 
@@ -417,6 +440,41 @@ export class AudioManager {
     });
   }
 
+  playCoyoteHowl() {
+    if (!this._initialized) return;
+    const t = this._ctx.currentTime;
+    const osc = this._ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(400, t);
+    osc.frequency.exponentialRampToValueAtTime(800, t + 0.5);
+    osc.frequency.exponentialRampToValueAtTime(600, t + 1.2);
+    const lp = this._ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 1000;
+    const eg = this._ctx.createGain();
+    eg.gain.setValueAtTime(0, t);
+    eg.gain.linearRampToValueAtTime(0.3, t + 0.2);
+    eg.gain.exponentialRampToValueAtTime(0.001, t + 1.5);
+    osc.connect(lp); lp.connect(eg); eg.connect(this._masterGain);
+    osc.start(t); osc.stop(t + 1.6);
+  }
+
+  playRoadrunnerBeep() {
+    if (!this._initialized) return;
+    const t = this._ctx.currentTime;
+    [0, 0.15].forEach(d => {
+      const dt = t + d;
+      const osc = this._ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1000, dt);
+      const eg = this._ctx.createGain();
+      eg.gain.setValueAtTime(0, dt);
+      eg.gain.linearRampToValueAtTime(0.3, dt + 0.02);
+      eg.gain.exponentialRampToValueAtTime(0.001, dt + 0.1);
+      osc.connect(eg); eg.connect(this._masterGain);
+      osc.start(dt); osc.stop(dt + 0.12);
+    });
+  }
+
   playQuack() {
     if (!this._initialized) return;
     const t = this._ctx.currentTime;
@@ -432,6 +490,20 @@ export class AudioManager {
     eg.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
     osc.connect(lp); lp.connect(eg); eg.connect(this._masterGain);
     osc.start(t); osc.stop(t + 0.16);
+  }
+
+  playSplash() {
+    if (!this._initialized) return;
+    const t = this._ctx.currentTime;
+    const src = this._ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(0.2);
+    const lp = this._ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.frequency.value = 800;
+    const eg = this._ctx.createGain();
+    eg.gain.setValueAtTime(0.3, t);
+    eg.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    src.connect(lp); lp.connect(eg); eg.connect(this._masterGain);
+    src.start(t); src.stop(t + 0.2);
   }
 
   // ── Ambient ─────────────────────────────────────────────────────────

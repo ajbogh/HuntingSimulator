@@ -1,0 +1,26 @@
+export const Desert = {
+  name: 'Painted Desert',
+  seed: 98765,
+  heightScale: 120,
+  noiseFreq: 2.5,
+  ridgeEffect: true,
+  octaves: 6,
+  treeCount: 150,
+  treeTypes: ['cactus'],
+  rockCount: 300,
+  waterLevel: 5,
+  animalSpawns: { 
+    deer: 2, 
+    antelope: 6, 
+    cougar: 2, 
+    coyote: 3, 
+    rabbit: 4,
+    roadrunner: 4 
+  },
+  fogColor: 0x4488ff,
+  fogDensity: 0.0015,
+  ambientLight: 0x776655,
+  sunColor: 0xffffdd,
+  sunIntensity: 1.8,
+  isDesert: true,
+};

@@ -11,8 +11,8 @@ const STATS = {
 const AI_TICK = 0.25;
 
 export class Elk extends Animal {
-  constructor(scene, terrain, trail, water, plants, audio, mapConfig) {
-    super(scene, terrain, trail, water, plants, audio, 'Elk', STATS);
+  constructor(scene, terrain, trail, water, plants, trees, rocks, audio, mapConfig) {
+    super(scene, terrain, trail, water, plants, trees, rocks, audio, 'Elk', STATS);
     this.mapConfig = mapConfig;
     this.isBull    = Math.random() < 0.45; // ~45% bulls; only bulls bugle
     this.boundingSphere.radius = 1.3;

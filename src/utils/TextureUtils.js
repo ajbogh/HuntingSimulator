@@ -98,3 +98,48 @@ export function createLeafTexture(color1 = '#4CAF50', color2 = '#2E7D32', isNeed
   texture.wrapT = THREE.RepeatWrapping;
   return texture;
 }
+
+export function createCactusTexture(color1 = '#4d7c2c', color2 = '#3a5a21') {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const noise = new Noise(Math.random() * 1000);
+
+  const c1 = new THREE.Color(color1);
+  const c2 = new THREE.Color(color2);
+
+  ctx.fillStyle = color1;
+  ctx.fillRect(0, 0, size, size);
+
+  const imageData = ctx.getImageData(0, 0, size, size);
+  const data = imageData.data;
+
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      // Vertical ribs
+      const rib = Math.sin(x * 0.2) > 0.5 ? 0.85 : 1.0;
+      const n = (noise.perlin2(x * 0.1, y * 0.05) + 1) * 0.5;
+      const color = c1.clone().lerp(c2, n);
+
+      const idx = (y * size + x) * 4;
+      data[idx] = color.r * 255 * rib;
+      data[idx + 1] = color.g * 255 * rib;
+      data[idx + 2] = color.b * 255 * rib;
+      data[idx + 3] = 255;
+      
+      // Add small dots for spines
+      if (Math.random() > 0.995) {
+          data[idx] = 255;
+          data[idx+1] = 255;
+          data[idx+2] = 240;
+      }
+    }
+  }
+  ctx.putImageData(imageData, 0, 0);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}

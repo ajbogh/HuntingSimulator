@@ -8,6 +8,7 @@ const MAX_CHARGE = 1.5; // seconds to full draw
 class Arrow {
   constructor(pos, vel) {
     this.position = pos.clone();
+    this.lastPosition = pos.clone();
     this.velocity = vel.clone();
     this.alive    = true;
     this.age      = 0;
@@ -22,6 +23,7 @@ class Arrow {
   update(dt) {
     this.age += dt;
     if (this.age > 8) { this.alive = false; return; }
+    this.lastPosition.copy(this.position);
     this.velocity.y -= GRAVITY * dt;
     this.position.addScaledVector(this.velocity, dt);
     this.mesh.position.copy(this.position);
@@ -143,15 +145,34 @@ export class Bow extends Weapon {
     return true;
   }
 
-  /** Called each frame by WeaponManager to test arrow-animal collisions. */
-  testArrowCollisions(animals, onHit) {
+  /** Called each frame by WeaponManager to test arrow-target collisions. */
+  testArrowCollisions(targets, onHit, worldObjects = []) {
     for (const arrow of this._arrows) {
       if (!arrow.alive) continue;
-      for (const animal of animals) {
-        if (animal.isDead) continue;
-        const sphere = animal.boundingSphere;
+
+      const dir = arrow.position.clone().sub(arrow.lastPosition).normalize();
+      const dist = arrow.position.distanceTo(arrow.lastPosition);
+      if (dist < 0.001) continue;
+
+      const ray = new THREE.Raycaster();
+      ray.set(arrow.lastPosition, dir);
+      ray.far = dist;
+
+      // 1. Check world objects (Cabin, etc)
+      if (worldObjects.length > 0) {
+        const intersects = ray.intersectObjects(worldObjects, true);
+        if (intersects.length > 0) {
+          arrow.alive = false;
+          continue;
+        }
+      }
+
+      // 2. Check targets (Animals, Frogs, etc)
+      for (const target of targets) {
+        if (target.isDead || target.isReadyForPickup) continue;
+        const sphere = target.boundingSphere;
         if (arrow.position.distanceTo(sphere.center) < sphere.radius + 0.3) {
-          if (onHit) onHit(animal, this._damage, 'Bow');
+          if (onHit) onHit(target, this._damage, 'Bow');
           arrow.alive = false;
           break;
         }

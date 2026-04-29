@@ -7,8 +7,8 @@ const STATS = {
 };
 
 export class Rabbit extends Animal {
-  constructor(scene, terrain, trail, water, plants, audio, mapConfig) {
-    super(scene, terrain, trail, water, plants, audio, 'Rabbit', STATS);
+  constructor(scene, terrain, trail, water, plants, trees, rocks, audio, mapConfig) {
+    super(scene, terrain, trail, water, plants, trees, rocks, audio, 'Rabbit', STATS);
     this.mapConfig = mapConfig;
     this._sphereYOffset = 0.3;   // rabbit body is low to the ground
     this.boundingSphere.radius = 0.5;

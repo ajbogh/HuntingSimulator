@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { randRange, dist2D, clamp } from '../utils/MathUtils.js';
+import { randRange, dist2D, clamp, angleDiff, lerpAngle } from '../utils/MathUtils.js';
 
 // State enum
 export const STATE = {
@@ -13,17 +13,22 @@ export const STATE = {
   RUT_FIGHTING: 'RUT_FIGHTING',
   RUT_CHASING:  'RUT_CHASING',
   RUT_WATCHING: 'RUT_WATCHING',
+  HUNTING:      'HUNTING',
+  STALKING:     'STALKING',
+  POUNCING:     'POUNCING',
 };
 
 const AI_TICK = 0.25; // seconds between AI decisions
 
 export class Animal {
-  constructor(scene, terrain, trailSystem, waterSystem, plantSystem, audio, species, stats) {
+  constructor(scene, terrain, trailSystem, waterSystem, plantSystem, treeSystem, rockSystem, audio, species, stats) {
     this.scene       = scene;
     this.terrain     = terrain;
     this.trailSystem = trailSystem;
     this.waterSystem = waterSystem;
     this.plantSystem = plantSystem;
+    this.treeSystem  = treeSystem;
+    this.rockSystem  = rockSystem;
     this.audio       = audio;
     this.species     = species;
 
@@ -49,6 +54,7 @@ export class Animal {
     this._fleeTimer  = 0;
     this._waypointPath = [];
     this._waypointIdx  = 0;
+    this._wpOffset     = new THREE.Vector2(); // stable offset for trail waypoints
 
     // Footprint / scat tracking
     this._lastFootprintPos = null;
@@ -57,6 +63,9 @@ export class Animal {
     // Mesh (built by subclass via _buildMesh)
     this.mesh  = null;  // THREE.Group
     this.position = new THREE.Vector3();
+    this._velocity = new THREE.Vector3();
+    this._targetRotY = 0;
+    this._currentRotY = 0;
 
     // Bounding sphere (used for weapon hits)
     // _sphereYOffset: how far above ground the sphere centre sits — override per species
@@ -107,12 +116,21 @@ export class Animal {
       this._decidState(playerPos, playerNoiseLevel, windDir, dayTime, allAnimals);
     }
 
-    this._executeState(dt, playerPos);
-
-    // Mesh follow position
+    // Pre-sync mesh to current position before movement logic
     if (this.mesh) {
       this.mesh.position.copy(this.position);
-      this.boundingSphere.center.copy(this.position);
+    }
+
+    this._executeState(dt, playerPos);
+
+    // Apply smooth rotation lerp
+    if (this.mesh) {
+      // Rotation lerp speed (10) is decoupled from movement steering for extra stability
+      this._currentRotY = lerpAngle(this._currentRotY, this._targetRotY, 1 - Math.exp(-10 * dt));
+      this.mesh.rotation.y = this._currentRotY;
+      
+      // Update collision volume based on mesh (for visual consistency)
+      this.boundingSphere.center.copy(this.mesh.position);
       this.boundingSphere.center.y += this._sphereYOffset;
     }
   }
@@ -124,8 +142,8 @@ export class Animal {
     if (dist > this.sightRange) return false;
     toPlayer.normalize();
     const forward = new THREE.Vector3(
-      Math.sin(this.mesh ? this.mesh.rotation.y : 0), 0,
-      Math.cos(this.mesh ? this.mesh.rotation.y : 0),
+      Math.sin(this._currentRotY), 0,
+      Math.cos(this._currentRotY),
     );
     const dot = forward.dot(toPlayer);
     return dot >= Math.cos(this.sightAngle);
@@ -241,7 +259,7 @@ export class Animal {
       case STATE.EATING:      this._moveToTarget(dt, this._target, 1.5); break;
       case STATE.DRINKING:    this._moveToTarget(dt, this._target, 2.0); break;
       case STATE.ALERT:       this._facePlayer(playerPos); break;
-      case STATE.FLEEING:     this._moveToTarget(dt, this._target, 0, this.speed * 1.5); break;
+      case STATE.FLEEING:     this._moveToTarget(dt, this._target, 5.0, this.speed * 1.5); break;
       case STATE.BEDDED:      break;
       case STATE.DEAD:        break;
       case STATE.RUT_CHASING: 
@@ -280,61 +298,89 @@ export class Animal {
 
     const wpIdx = this._waypointPath[this._waypointIdx];
     const wp = wps[wpIdx];
-    // 2m random offset
-    const tx = wp.x + (Math.random() - 0.5) * 4;
-    const tz = wp.z + (Math.random() - 0.5) * 4;
-    const target = new THREE.Vector3(tx, 0, tz);
+    
+    // Calculate stable target once per waypoint
+    const target = new THREE.Vector3(
+      wp.x + this._wpOffset.x,
+      0,
+      wp.z + this._wpOffset.y
+    );
+    
     const arrived = this._moveToTarget(dt, target, 3.0, this.speed);
-    if (arrived) this._waypointIdx++;
+    if (arrived) {
+      this._waypointIdx++;
+      // Randomize offset for next waypoint
+      this._wpOffset.set((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4);
+    }
   }
 
   _moveToTarget(dt, target, arriveRadius = 2, spd = null) {
-    if (!target) return false;
+    if (!target) {
+        this._velocity.set(0, 0, 0);
+        return false;
+    }
+    
     spd = spd ?? this.speed;
     const dx = target.x - this.position.x;
     const dz = target.z - this.position.z;
     const dist = Math.sqrt(dx*dx + dz*dz);
-    if (dist < arriveRadius) return true;
+    
+    // Arrival check
+    if (dist < Math.max(arriveRadius, spd * dt * 0.5)) {
+        this._velocity.multiplyScalar(0.5); // Brake
+        return true;
+    }
 
+    // Desired velocity
     const nx = dx / dist;
     const nz = dz / dist;
-    const nextX = this.position.x + nx * spd * dt;
-    const nextZ = this.position.z + nz * spd * dt;
+    const desiredX = nx * spd;
+    const desiredZ = nz * spd;
 
-    // Check water restriction
-    const isWater = this.waterSystem.isUnderwater(nextX, nextZ);
-    if (isWater && this.species !== 'Moose') {
-      if (this.state === STATE.FLEEING) {
-        this._setFleeTarget(new THREE.Vector3(this.position.x - nx * 20, 0, this.position.z - nz * 20));
-      }
-      return true;
-    }
+    // Smoothly steer velocity towards desired
+    const steerStrength = 1 - Math.exp(-8 * dt);
+    this._velocity.x += (desiredX - this._velocity.x) * steerStrength;
+    this._velocity.z += (desiredZ - this._velocity.z) * steerStrength;
 
-    // Check map boundaries
+    const oldX = this.position.x;
+    const oldZ = this.position.z;
+
+    this.position.x += this._velocity.x * dt;
+    this.position.z += this._velocity.z * dt;
+
+    // Check water/boundaries
+    const isWater = this.waterSystem.isUnderwater(this.position.x, this.position.z);
     const half = (this.terrain.size * 0.5) - 10;
-    if (nextX < -half || nextX > half || nextZ < -half || nextZ > half) {
-      if (this.state === STATE.FLEEING) {
-        this._target = new THREE.Vector3(clamp(-nextX * 0.8, -half, half), 0, clamp(-nextZ * 0.8, -half, half));
-      }
+    const outOfBounds = this.position.x < -half || this.position.x > half || this.position.z < -half || this.position.z > half;
+
+    if ((isWater && this.species !== 'Moose') || outOfBounds) {
+      this.position.x = oldX;
+      this.position.z = oldZ;
+      this._velocity.set(0, 0, 0);
       return true;
     }
 
-    this.position.x = nextX;
-    this.position.z = nextZ;
+    // Resolve static collisions
+    if (this.treeSystem) this.treeSystem.resolveCollision(this.position);
+    if (this.rockSystem) this.rockSystem.rockData && this.rockSystem.resolveCollision(this.position);
+
+    // Update target rotation from velocity if moving
+    if (this._velocity.lengthSq() > 0.01) {
+        this._targetRotY = Math.atan2(this._velocity.x, this._velocity.z);
+    }
 
     // Terrain follow
     const h = this.terrain.getHeightAt(this.position.x, this.position.z);
     this.position.y = h;
 
-    // If moose in water, slow down and sink slightly to "wade"
     if (this.species === 'Moose' && isWater) {
       const depth = this.waterSystem.waterLevel - h;
-      this.position.y = this.waterSystem.waterLevel - depth * 0.5; // Wade partially submerged
-      spd *= 0.5; // Slow down in water
+      this.position.y = this.waterSystem.waterLevel - depth * 0.5;
     }
 
-    // Rotate mesh to face direction
-    if (this.mesh) this.mesh.rotation.y = Math.atan2(nx, nz);
+    if (this.mesh) {
+        this.mesh.position.copy(this.position);
+    }
     return false;
   }
 
@@ -342,7 +388,7 @@ export class Animal {
     if (!this.mesh) return;
     const dx = playerPos.x - this.position.x;
     const dz = playerPos.z - this.position.z;
-    this.mesh.rotation.y = Math.atan2(dx, dz) + Math.PI;
+    this._targetRotY = Math.atan2(dx, dz);
   }
 
   _setFleeTarget(playerPos) {
@@ -398,6 +444,8 @@ export class Animal {
       case 'Elk':    this.audio.playElkBugle();   break;
       case 'Bear':   this.audio.playBearGrowl();  break;
       case 'Moose':  this.audio.playMooseCall();  break;
+      case 'Coyote': this.audio.playCoyoteHowl(); break;
+      case 'Roadrunner': this.audio.playRoadrunnerBeep(); break;
     }
   }
 
